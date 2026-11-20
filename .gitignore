@@ -1,0 +1,14 @@
+node_modules/
+dist/
+outputs/
+.cache/
+.npm-cache/
+.playwright-mcp/
+.env
+.env.*
+.npmrc
+.clasp.json
+.clasprc.json
+*.log
+apps-script/deployment.json
+apps-script/script-properties.json

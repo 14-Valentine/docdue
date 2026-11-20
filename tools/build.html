@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="th"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DocDue — Build Apps Script</title>
+<style>body{font:15px Tahoma,sans-serif;max-width:750px;margin:70px auto;padding:24px;line-height:1.9;background:#f5f7fb;color:#183862}button{background:#183862;color:#fff;padding:14px 24px;border:0;border-radius:8px;cursor:pointer}pre{white-space:pre-wrap;background:white;padding:22px;border-radius:10px}a{color:#3267b0}</style>
+<h1>สร้างชุดติดตั้ง Apps Script</h1><p>เครื่องมือสำหรับผู้พัฒนา แปลง JSX ด้วย Babel ในขั้นตอน build และบันทึก Index.html ในเครื่อง หน้า Web App ที่ได้ไม่ใช้ Babel ตอนทำงาน และไม่มีข้อมูลเอกสารจำลอง</p>
+<button id="build">สร้าง Index.html</button> <a href="/">กลับต้นแบบ</a><pre id="result" role="status">พร้อมสร้าง</pre>
+<h2>คัดลอกไฟล์เพื่อติดตั้ง</h2><p>นำไฟล์ไปใส่ใน Apps Script แล้วตั้งค่าตามคู่มือของโครงการ เก็บ LINE Token ใน Script Properties</p><button data-copy="Code.gs">คัดลอก Code.gs</button> <button data-copy="Index.html">คัดลอก Index.html</button> <button data-copy="PrivacyPolicy.html">คัดลอก PrivacyPolicy.html</button> <button data-copy="appsscript.json">คัดลอก manifest</button><pre id="copy-result" role="status">เลือกไฟล์ที่ต้องการ</pre>
+<script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.28.5/babel.min.js"></script>
+<script>
+for (const button of document.querySelectorAll('[data-copy]')) button.onclick = async () => {
+  const status = document.getElementById('copy-result');
+  try { const response = await fetch('/__install/' + button.dataset.copy); if (!response.ok) throw new Error('ยังไม่มีไฟล์พร้อมติดตั้ง'); const content = await response.text(); await navigator.clipboard.writeText(content); status.textContent = 'คัดลอก ' + button.dataset.copy + ' แล้ว (' + content.length + ' ตัวอักษร)'; }
+  catch (error) { status.textContent = 'คัดลอกไม่สำเร็จ: ' + error.message; }
+};
+document.getElementById('build').onclick = async function () {
+  this.disabled = true;
+  const result = document.getElementById('result');
+  result.textContent = 'กำลังแปลง JSX…';
+  try {
+    const inputResponse = await fetch('/__build-input');
+    if (!inputResponse.ok) throw new Error('อ่าน source ไม่สำเร็จ');
+    const input = await inputResponse.json();
+    const compiled = Babel.transform(input.source, { presets: ['react'], sourceType: 'module', filename: 'DocDue.jsx', comments: false }).code;
+    const output = await fetch('/__build-output', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: compiled, digest: input.digest }) });
+    const response = await output.json();
+    if (!output.ok) throw new Error(response.error || 'บันทึก build ไม่สำเร็จ');
+    result.textContent = 'สร้างสำเร็จ\n' + JSON.stringify(response, null, 2);
+  } catch (error) { result.textContent = 'สร้างไม่สำเร็จ: ' + error.message; }
+  finally { this.disabled = false; }
+};
+</script></html>

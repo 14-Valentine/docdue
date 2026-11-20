@@ -1,2 +1,22 @@
-# docdue
-Internal document renewal tracker with Google Sheets, Apps Script, and LINE reminders.
+# DocDue
+
+เว็บแอปภายในสำหรับให้แอดมินติดตามวันครบกำหนดและเตรียมเรื่องต่ออายุเอกสาร มี Dashboard ประวัติการต่ออายุ และแจ้งเตือน LINE รายบุคคลล่วงหน้า ข้อมูลเก็บใน Google Sheets และประมวลผลผ่าน Google Apps Script
+
+## ทดลองในเครื่อง
+
+ต้องมี Node.js 22.12 ขึ้นไปและ npm รันจากราก repo
+
+```sh
+npm ci
+npm test
+npm run dev
+```
+
+เปิด `http://127.0.0.1:5173/` เพื่อทดลองด้วยข้อมูลจำลอง ใช้ `npm run build` สร้าง Vite build สำหรับตรวจ frontend ในเครื่อง
+
+## ติดตั้งใช้งานจริง
+
+ใช้ไฟล์ HTML ที่พร้อมติดตั้งใน `apps-script/` แล้วทำตาม [คู่มือติดตั้งและดูแลระบบ](docs/installation.md) ตั้งแต่สร้างชีตใหม่จนถึงเปิด Web App และตั้ง LINE ตามต้องการ รุ่นนี้กำหนดให้ใช้บัญชีเจ้าของหรือ Editor ของชีตที่แชร์โดยตรง
+
+- [คู่มือผู้ใช้](docs/user-guide.md)
+- [วิธีตรวจและสร้าง Apps Script HTML หลังแก้ซอร์ส](docs/installation.md#สร้าง-html-ใหม่หลังแก้-frontend)
