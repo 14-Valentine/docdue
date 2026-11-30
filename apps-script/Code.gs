@@ -1,13 +1,21 @@
-// DocDue storage and LINE notifications. Private Apps Script functions end in _.
+// DocDue storage and notifications. Private Apps Script functions end in _.
 var DOCDUE_TIMEZONE_ = 'Asia/Bangkok';
+var DOCDUE_ROW_LIMIT_ = 10000;
 var DOCDUE_DAY_MS_ = 24 * 60 * 60 * 1000;
+// Leave time for Apps Script to persist a durable outcome before its execution limit.
+var DOCDUE_NOTIFICATION_RUN_MAX_MS_ = 5 * 60 * 1000;
 var DOCDUE_TRIGGER_PROPERTY_ = 'DOCDUE_NOTIFICATION_TRIGGER_UID';
 var DOCDUE_TRIGGER_HANDLER_ = 'runNotificationTrigger_';
+var DOCDUE_TRIGGER_HOUR_ = 8;
+var DOCDUE_EMAIL_TEST_TRIGGER_PROPERTY_ = 'DOCDUE_EMAIL_TEST_TRIGGER_UID';
+var DOCDUE_EMAIL_TEST_QUEUE_PREFIX_ = 'DOCDUE_EMAIL_TEST_QUEUE_';
 var DOCDUE_SCHEMA_ = {
   Documents: ['id', 'seriesId', 'previousId', 'name', 'detail', 'branchId', 'startDate', 'endDate', 'notify', 'reminderDays', 'recipientIds', 'lifecycle', 'revision', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy', 'companyName', 'documentNumber', 'scheduleRevision'],
   Branches: ['id', 'name', 'active', 'createdAt', 'updatedAt'],
-  Recipients: ['id', 'name', 'lineUserId', 'active', 'createdAt', 'updatedAt'],
-  NotificationJobs: ['id', 'documentId', 'scheduleRevision', 'milestoneDays', 'recipientId', 'dueDate', 'status', 'retryKey', 'attemptCount', 'lastAttemptAt', 'acceptedAt', 'lastError', 'retryStartedAt', 'requestHash', 'keyAttemptCount'],
+  // Keep the historical third column intact so existing Sheets remain readable.
+  // It is no longer exposed, validated, or used for notification delivery.
+  Recipients: ['id', 'name', 'lineUserId', 'active', 'createdAt', 'updatedAt', 'email'],
+  NotificationJobs: ['id', 'documentId', 'scheduleRevision', 'milestoneDays', 'recipientId', 'dueDate', 'status', 'retryKey', 'attemptCount', 'lastAttemptAt', 'acceptedAt', 'lastError', 'retryStartedAt', 'requestHash', 'keyAttemptCount', 'channel'],
   NotificationAttempts: ['jobId', 'attemptAt', 'result', 'errorCode', 'attemptNumber', 'completedAt'],
   AuditLog: ['id', 'documentId', 'action', 'before', 'after', 'actor', 'at']
 };
@@ -19,9 +27,9 @@ function fail_(code, message) {
   throw error;
 }
 
-function failLinePending_(requestId) {
-  var error = new Error('ยังยืนยันผลส่งทดสอบไม่ได้ กรุณาตรวจแชต LINE ก่อนส่งใหม่');
-  error.safeCode = 'LINE_RESULT_UNKNOWN';
+function failMailPending_(requestId) {
+  var error = new Error('ยังยืนยันผลส่งอีเมลทดสอบไม่ได้ กรุณาตรวจกล่องจดหมายก่อนส่งใหม่');
+  error.safeCode = 'MAIL_RESULT_UNKNOWN';
   error.pendingRequestId = requestId;
   throw error;
 }
@@ -86,9 +94,16 @@ function bootstrap_(auth, book) {
     var branches = allBranches.filter(function (row) { return row.active; });
     if (branches.length !== 3 || ['นวนคร', 'สุวรรณภูมิ', 'ชลบุรี'].some(function (name) { return !branches.some(function (row) { return row.name === name; }); })) fail_('CONFIG_REQUIRED', 'ต้องมีสาขาที่เปิดใช้งานครบทั้ง นวนคร สุวรรณภูมิ และชลบุรี');
     var recipientRows = readTable_(book, 'Recipients');
-    var allRecipients = recipientRows.map(function (row) { return { id: text_(row.id), name: text_(row.name), active: boolean_(row.active), lineUserIdConfigured: typeof row.lineUserId === 'string' && Boolean(row.lineUserId.trim()), version: digestText_(JSON.stringify(recipientRowImage_(row))) }; });
+    uniqueRecipientEmails_(recipientRows);
+    var allRecipients = recipientRows.map(function (row) {
+      var email = String(row.email || '').trim();
+      return { id: text_(row.id), name: text_(row.name), active: boolean_(row.active), emailConfigured: Boolean(email), version: digestText_(JSON.stringify(recipientRowImage_(row))) };
+    });
+    var knownRecipientIds = new Set(allRecipients.map(function (row) { return row.id; }));
     uniqueIds_(allRecipients);
-    var recipients = allRecipients.filter(function (row) { return row.active; });
+    // Only fully configured recipients can be newly selected for email delivery.
+    // Existing documents keep their IDs so an Editor can repair their settings.
+    var recipients = allRecipients.filter(function (row) { return row.active && row.emailConfigured; });
     var records = readTable_(book, 'Documents').map(function (row) {
       if (['active', 'renewed', 'archived'].indexOf(row.lifecycle) === -1) fail_('DATA_INVALID', 'พบสถานะรอบเอกสารไม่ถูกต้องในฐานข้อมูล');
       if (row.lifecycle !== 'active') return null;
@@ -99,14 +114,15 @@ function bootstrap_(auth, book) {
       var notify = boolean_(row.notify);
       var startDate = date_(row.startDate);
       var endDate = date_(row.endDate);
-      if (endDate < startDate || reminderDays.some(function (value) { return !Number.isSafeInteger(value) || value < 0; }) || recipientIds.some(function (id) { return typeof id !== 'string' || !allRecipients.some(function (person) { return person.id === id; }); }) || (notify && (!reminderDays.length || !recipientIds.length))) {
+      if (endDate < startDate || reminderDays.some(function (value) { return !Number.isSafeInteger(value) || value < 0; }) || recipientIds.some(function (id) { return typeof id !== 'string' || !knownRecipientIds.has(id); }) || (notify && (!reminderDays.length || !recipientIds.length))) {
         fail_('DATA_INVALID', 'พบวันหรือการตั้งค่าแจ้งเตือนที่ไม่ถูกต้องในฐานข้อมูล');
       }
       if (!Number.isSafeInteger(row.revision) || row.revision < 1) fail_('DATA_INVALID', 'พบ revision ที่ไม่ถูกต้อง');
-      return { id: text_(row.id), revision: row.revision, companyName: optionalText_(row.companyName, 200), documentNumber: optionalText_(row.documentNumber, 150), name: text_(row.name), detail: text_(row.detail), branch: branch.name, branchId: branch.id, startDate: startDate, endDate: endDate, notify: notify, reminderDays: reminderDays, recipientIds: recipientIds };
+      return { id: row.id, revision: row.revision, companyName: optionalText_(row.companyName, 200), documentNumber: optionalText_(row.documentNumber, 150), name: text_(row.name), detail: text_(row.detail), branch: branch.name, branchId: branch.id, startDate: startDate, endDate: endDate, notify: notify, reminderDays: reminderDays, recipientIds: recipientIds };
     }).filter(function (row) { return row !== null; });
     uniqueIds_(records);
-    return { ok: true, data: { mode: 'live', today: Utilities.formatDate(new Date(), DOCDUE_TIMEZONE_, 'yyyy-MM-dd'), user: { email: auth.email, name: auth.email.split('@')[0] }, branches: branches.map(function (row) { return row.name; }), recipients: recipients.map(function (row) { return { id: row.id, name: row.name }; }), recipientSettings: allRecipients, records: records, readOnly: false, lineEnabled: Boolean((auth.properties.getProperty('LINE_CHANNEL_ACCESS_TOKEN') || '').trim()) } };
+    var serverNow = new Date();
+    return { ok: true, data: { mode: 'live', serverTime: serverNow.getTime(), today: Utilities.formatDate(serverNow, DOCDUE_TIMEZONE_, 'yyyy-MM-dd'), notificationHour: DOCDUE_TRIGGER_HOUR_, user: { email: auth.email, name: auth.email.split('@')[0] }, isOwner: auth.email === auth.owner, branches: branches.map(function (row) { return row.name; }), recipients: recipients.map(function (row) { return { id: row.id, name: row.name }; }), recipientSettings: allRecipients, records: records, readOnly: false } };
   } catch (error) {
     return { ok: false, error: { code: error.safeCode || 'READ_FAILED', message: error.safeCode ? error.message : 'อ่านฐานข้อมูลไม่สำเร็จ กรุณาให้ผู้ดูแลตรวจสิทธิ์และการตั้งค่า Google Sheets' } };
   }
@@ -120,7 +136,7 @@ function openDatabase_(properties) {
 
 // All web reads/writes share the same script lock. AuditLog journals document
 // writes; pending recipient writes are held in Script Properties. Both recover
-// before operations when capacity permits; recipient recovery defers at the cap.
+// before operations when capacity permits; new rows defer at the cap.
 // Sheets is not a transactional database; a failed operation may have committed.
 // Retrying the same request ID completes it without applying a second change.
 function withDatabase_(operation, fallbackCode) {
@@ -157,7 +173,7 @@ function renewDocument(request) {
   return withDatabase_(function (auth, book) {
     if (!request || !request.record) fail_('VALIDATION_FAILED', 'ข้อมูลต่ออายุไม่ครบ');
     var requestId = validRequestId_(request.requestId);
-    var id = validRequestId_(request.id);
+    var id = validDocumentId_(request.id);
     if (!Number.isSafeInteger(request.revision) || request.revision < 1) fail_('VALIDATION_FAILED', 'revision ไม่ถูกต้อง');
     var input = documentInput_(Object.assign({}, request.record, { id: undefined, revision: undefined }));
     var signature = JSON.stringify({ operation: 'renew', id: id, revision: request.revision, input: input });
@@ -178,8 +194,18 @@ function renewDocument(request) {
     if (original.lifecycle !== 'active' || original.revision !== request.revision) fail_('CONFLICT', 'รายการเดิมเปลี่ยนไปแล้ว กรุณาโหลดข้อมูลล่าสุด');
     var branch = readTable_(book, 'Branches').find(function (row) { return row.name === input.branch && boolean_(row.active); });
     var recipients = readTable_(book, 'Recipients');
-    if (!branch || input.recipientIds.some(function (recipientId) { return !recipients.some(function (row) { return row.id === recipientId && (boolean_(row.active) || (!input.notify && array_(original.recipientIds).indexOf(recipientId) !== -1)); }); })) fail_('VALIDATION_FAILED', 'สาขาหรือผู้รับไม่เปิดใช้งาน');
-    if (documents.length >= 10000 || book.getSheetByName('AuditLog').getLastRow() >= 10001) fail_('DATA_LIMIT', 'ข้อมูลเกินขอบเขตรุ่นนี้');
+    var recipientById = new Map(recipients.map(function (row) { return [row.id, row]; }));
+    if (!branch || input.recipientIds.some(function (recipientId) {
+      var recipient = recipientById.get(recipientId);
+      if (input.notify) return !recipient || !boolean_(recipient.active) || !String(recipient.email || '').trim();
+      return !recipient || !(boolean_(recipient.active) || array_(original.recipientIds).indexOf(recipientId) !== -1);
+    })) fail_('VALIDATION_FAILED', 'สาขาหรือผู้รับที่มีอีเมลพร้อมส่งไม่ถูกต้อง');
+    var capacity = renewalCapacity_(book);
+    for (var table of ['Documents', 'AuditLog']) {
+      if (capacity[table].used >= capacity[table].limit) {
+        return documentCapacityError_(table);
+      }
+    }
     var stamp = new Date().toISOString();
     var old = rowImage_(original);
     var renewed = Object.assign({}, old, { lifecycle: 'renewed', revision: old.revision + 1, updatedAt: stamp, updatedBy: auth.email });
@@ -224,10 +250,34 @@ function recoverRenewal_(book, audit) {
   SpreadsheetApp.flush();
 }
 
+function listArchivedDocuments(request) {
+  return withDatabase_(function (_, book) {
+    var search = request && request.search;
+    var offset = request && request.offset;
+    if (typeof search !== 'string' || search.length > 500 || !Number.isSafeInteger(offset) || offset < 0 || offset > DOCDUE_ROW_LIMIT_) {
+      fail_('VALIDATION_FAILED', 'คำค้นหาหรือหน้ารายการไม่ถูกต้อง');
+    }
+    var query = search.trim().toLowerCase();
+    var rows = readTable_(book, 'Documents');
+    uniqueIds_(rows);
+    var branches = new Map(readTable_(book, 'Branches').map(function (row) { return [row.id, row.name]; }));
+    var matches = rows.filter(function (row) {
+      return row.lifecycle === 'archived' && [row.name, row.detail].some(function (value) { return text_(value).toLowerCase().indexOf(query) !== -1; });
+    }).map(function (row) {
+      var branch = branches.get(row.branchId);
+      if (!branch) fail_('DATA_INVALID', 'ไม่พบสาขาของเอกสารที่ปิดแล้ว');
+      return { id: row.id, name: text_(row.name), detail: text_(row.detail), branch: branch, endDate: date_(row.endDate) };
+    }).sort(function (a, b) {
+      return b.endDate.localeCompare(a.endDate) || a.id.localeCompare(b.id);
+    });
+    var nextOffset = offset + 50;
+    return { ok: true, data: { records: matches.slice(offset, nextOffset), nextOffset: nextOffset < matches.length ? nextOffset : null } };
+  }, 'READ_FAILED');
+}
+
 function getDocumentHistory(request) {
   return withDatabase_(function (auth, book) {
-    var id = request && request.id;
-    if (typeof id !== 'string' || !id.trim() || id.length > 150) fail_('VALIDATION_FAILED', 'รหัสเอกสารไม่ถูกต้อง');
+    var id = validDocumentId_(request && request.id);
     var rows = readTable_(book, 'Documents');
     uniqueIds_(rows);
     var target = rows.find(function (row) { return row.id === id; });
@@ -243,8 +293,10 @@ function getDocumentHistory(request) {
     var audit = readTable_(book, 'AuditLog').filter(function (row) { return ids.indexOf(row.documentId) !== -1; }).map(function (row) { return { action: row.action, at: row.at instanceof Date ? row.at.toISOString() : String(row.at), actor: row.actor }; }).sort(function (a, b) { return b.at.localeCompare(a.at); });
     var recipientNames = new Map(readTable_(book, 'Recipients').map(function (row) { return [row.id, row.name]; }));
     var notifications = readTable_(book, 'NotificationJobs').filter(function (job) { return ids.indexOf(job.documentId) !== -1; }).map(function (job) {
-      return { id: job.id, documentId: job.documentId, recipientName: recipientNames.get(job.recipientId) || '', milestoneDays: Number(job.milestoneDays), dueDate: date_(job.dueDate), status: job.status };
-    }).sort(function (a, b) { return b.dueDate.localeCompare(a.dueDate); });
+      return { id: job.id, documentId: job.documentId, recipientName: recipientNames.get(job.recipientId) || '', milestoneDays: Number(job.milestoneDays), dueDate: storedNotificationDueDate_(job.dueDate), status: job.status };
+    }).sort(function (a, b) {
+      return Number(b.dueDate.slice(0, -6)) - Number(a.dueDate.slice(0, -6)) || b.dueDate.slice(-6).localeCompare(a.dueDate.slice(-6));
+    });
     return { ok: true, data: { records: records, audit: audit, notifications: notifications } };
   }, 'READ_FAILED');
 }
@@ -256,6 +308,11 @@ function closeDocument(request) {
 function validRequestId_(value) {
   if (typeof value !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) fail_('VALIDATION_FAILED', 'รหัสคำขอไม่ถูกต้อง');
   return value.toLowerCase();
+}
+
+function validDocumentId_(value) {
+  if (typeof value !== 'string' || !value.trim() || value.length > 150) fail_('VALIDATION_FAILED', 'รหัสเอกสารไม่ถูกต้อง');
+  return value; // Match the stored ID exactly, including case and whitespace.
 }
 
 function inputText_(value, maximum) {
@@ -282,7 +339,7 @@ function inputDate_(value) {
 function documentInput_(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) fail_('VALIDATION_FAILED', 'ข้อมูลรายการไม่ถูกต้อง');
   var normalized = {
-    id: input.id === undefined ? null : validRequestId_(input.id),
+    id: input.id === undefined ? null : validDocumentId_(input.id),
     revision: input.id === undefined ? null : input.revision,
     companyName: inputOptionalText_(input.companyName, 200), documentNumber: inputOptionalText_(input.documentNumber, 150),
     name: inputText_(input.name, 150), detail: inputText_(input.detail, 500),
@@ -290,7 +347,7 @@ function documentInput_(input) {
     notify: input.notify, reminderDays: input.reminderDays, recipientIds: input.recipientIds
   };
   if (normalized.id && (!Number.isSafeInteger(normalized.revision) || normalized.revision < 1)) fail_('VALIDATION_FAILED', 'revision ของรายการไม่ถูกต้อง');
-  if (normalized.endDate < normalized.startDate || typeof normalized.notify !== 'boolean' || !Array.isArray(normalized.reminderDays) || normalized.reminderDays.length > 100 || normalized.reminderDays.some(function (day) { return !Number.isSafeInteger(day) || day < 0; }) || !Array.isArray(normalized.recipientIds) || normalized.recipientIds.length > 100 || normalized.recipientIds.some(function (id) { return typeof id !== 'string' || !id.trim(); })) fail_('VALIDATION_FAILED', 'วันสิ้นสุด รอบเตือน หรือผู้รับไม่ถูกต้อง');
+  if (normalized.endDate < normalized.startDate || typeof normalized.notify !== 'boolean' || !Array.isArray(normalized.reminderDays) || normalized.reminderDays.length > 100 || normalized.reminderDays.some(function (day) { return !Number.isSafeInteger(day) || day < 0; }) || !Array.isArray(normalized.recipientIds) || normalized.recipientIds.length > DOCDUE_ROW_LIMIT_ || normalized.recipientIds.some(function (id) { return typeof id !== 'string' || !id.trim(); })) fail_('VALIDATION_FAILED', 'วันสิ้นสุด รอบเตือน หรือผู้รับไม่ถูกต้อง');
   normalized.reminderDays = Array.from(new Set(normalized.reminderDays)).sort(function (a, b) { return b - a; });
   normalized.recipientIds = Array.from(new Set(normalized.recipientIds)).sort();
   if (normalized.notify && (!normalized.reminderDays.length || !normalized.recipientIds.length)) fail_('VALIDATION_FAILED', 'เมื่อเปิดเตือนต้องเลือกรอบเตือนและผู้รับที่เปิดใช้งาน');
@@ -300,7 +357,7 @@ function documentInput_(input) {
 function mutateDocument_(auth, book, request, operation) {
   if (!request || typeof request !== 'object') fail_('VALIDATION_FAILED', 'คำขอไม่ถูกต้อง');
   var requestId = validRequestId_(request.requestId);
-  var input = operation === 'save' ? documentInput_(request.record) : { id: validRequestId_(request.id), revision: request.revision };
+  var input = operation === 'save' ? documentInput_(request.record) : { id: validDocumentId_(request.id), revision: request.revision };
   if (operation === 'close' && (!Number.isSafeInteger(input.revision) || input.revision < 1)) fail_('VALIDATION_FAILED', 'revision ของรายการไม่ถูกต้อง');
   var signature = JSON.stringify({ operation: operation, input: input });
   var audits = readTable_(book, 'AuditLog');
@@ -310,6 +367,7 @@ function mutateDocument_(auth, book, request, operation) {
     var prior;
     try { prior = JSON.parse(repeated.after); } catch (_) { fail_('DATA_INVALID', 'ประวัติคำขอไม่ถูกต้อง'); }
     if (repeated.actor !== auth.email || prior.request !== signature) fail_('REQUEST_REUSED', 'รหัสคำขอนี้ถูกใช้กับข้อมูลอื่นแล้ว กรุณาเปิดฟอร์มใหม่');
+    if (repeated.action === 'pending:create') return documentCapacityError_('Documents', true);
     return bootstrap_(auth, book);
   }
   var bootstrap = bootstrap_(auth, book);
@@ -327,7 +385,12 @@ function mutateDocument_(auth, book, request, operation) {
     var branch = readTable_(book, 'Branches').find(function (row) { return row.name === input.branch && boolean_(row.active); });
     if (!branch) fail_('VALIDATION_FAILED', 'กรุณาเลือกสาขาที่เปิดใช้งาน');
     var recipients = readTable_(book, 'Recipients');
-    if (input.recipientIds.some(function (id) { return !recipients.some(function (row) { return row.id === id && (boolean_(row.active) || (!input.notify && before && array_(before.recipientIds).indexOf(id) !== -1)); }); })) fail_('VALIDATION_FAILED', 'ผู้รับบางรายไม่มีอยู่หรือปิดใช้งานแล้ว');
+    var recipientById = new Map(recipients.map(function (row) { return [row.id, row]; }));
+    if (input.recipientIds.some(function (id) {
+      var recipient = recipientById.get(id);
+      if (input.notify) return !recipient || !boolean_(recipient.active) || !String(recipient.email || '').trim();
+      return !recipient || !(boolean_(recipient.active) || (before && array_(before.recipientIds).indexOf(id) !== -1));
+    })) fail_('VALIDATION_FAILED', 'ผู้รับบางรายไม่มีอยู่ ปิดใช้งาน หรือยังไม่มีอีเมลพร้อมส่ง');
     var id = before ? before.id : Utilities.getUuid();
     after = {
       id: id, seriesId: before ? before.seriesId : id, previousId: before ? before.previousId : '',
@@ -339,9 +402,9 @@ function mutateDocument_(auth, book, request, operation) {
       scheduleRevision: before ? scheduleRevision_(before) + Number(date_(before.endDate) !== input.endDate) : 1
     };
   }
-  if (!before && documents.length >= 10000) fail_('DATA_LIMIT', 'รายการเกินขอบเขตรุ่นนี้');
   var auditSheet = book.getSheetByName('AuditLog');
-  if (auditSheet.getLastRow() >= 10001) fail_('DATA_LIMIT', 'ประวัติเกินขอบเขตรุ่นนี้ กรุณาติดต่อผู้ดูแล');
+  if (!before && !canAppendRow_(book.getSheetByName('Documents'))) return documentCapacityError_('Documents');
+  if (!canAppendRow_(auditSheet)) return documentCapacityError_('AuditLog');
   var audit = { id: requestId, documentId: after.id, action: 'pending:' + (operation === 'close' ? 'close' : before ? 'update' : 'create'), before: JSON.stringify(before ? rowImage_(before) : null), after: JSON.stringify({ request: signature, document: after }), actor: auth.email, at: stamp };
   writeObject_(auditSheet, auditSheet.getLastRow() + 1, 'AuditLog', audit);
   SpreadsheetApp.flush(); // Persist intent first, allowing interrupted requests to recover.
@@ -359,10 +422,11 @@ function saveRecipient(request) {
     if (id && (typeof version !== 'string' || !/^[0-9a-f]{64}$/.test(version))) fail_('VALIDATION_FAILED', 'version ผู้รับไม่ถูกต้อง กรุณาโหลดข้อมูลล่าสุด');
     var name = inputText_(request.name, 80);
     if (typeof request.active !== 'boolean') fail_('VALIDATION_FAILED', 'สถานะผู้รับไม่ถูกต้อง');
-    var lineUserIdAction = request.lineUserIdAction;
-    if (['keep', 'set', 'clear'].indexOf(lineUserIdAction) === -1) fail_('VALIDATION_FAILED', 'การแก้ไข LINE user ID ไม่ถูกต้อง');
-    var suppliedLineUserId = lineUserIdAction === 'set' ? validLineUserId_(request.lineUserId) : '';
-    var signature = digestText_(JSON.stringify({ id: id, version: version, name: name, active: request.active, lineUserIdAction: lineUserIdAction, lineUserId: suppliedLineUserId }));
+    var emailAction = request.emailAction === undefined ? 'keep' : request.emailAction;
+    if (['keep', 'set', 'clear'].indexOf(emailAction) === -1) fail_('VALIDATION_FAILED', 'การแก้ไขอีเมลผู้รับไม่ถูกต้อง');
+    var suppliedEmail = emailAction === 'set' ? validEmailAddress_(request.email) : '';
+    var signatureData = { id: id, version: version, name: name, active: request.active, emailAction: emailAction, email: suppliedEmail };
+    var signature = digestText_(JSON.stringify(signatureData));
     var auditSheet = book.getSheetByName('AuditLog');
     var audits = readTable_(book, 'AuditLog');
     uniqueIds_(audits);
@@ -376,18 +440,20 @@ function saveRecipient(request) {
     if (auditSheet.getLastRow() >= 10001) fail_('DATA_LIMIT', 'ประวัติเกินขอบเขตรุ่นนี้ กรุณาติดต่อผู้ดูแล');
     var recipients = readTable_(book, 'Recipients');
     uniqueIds_(recipients);
+    uniqueRecipientEmails_(recipients);
     var before = id ? recipients.find(function (row) { return row.id === id; }) : null;
     if (id && !before) fail_('NOT_FOUND', 'ไม่พบผู้รับนี้แล้ว กรุณาโหลดข้อมูลล่าสุด');
     if (before && version !== digestText_(JSON.stringify(recipientRowImage_(before)))) fail_('CONFLICT', 'ผู้รับนี้เปลี่ยนไปแล้ว กรุณาโหลดข้อมูลล่าสุด');
-    var lineUserId = lineUserIdAction === 'set' ? suppliedLineUserId : lineUserIdAction === 'clear' ? '' : before ? String(before.lineUserId || '') : '';
+    var legacyRecipientValue = before ? String(before.lineUserId || '') : '';
+    var email = emailAction === 'set' ? suppliedEmail : emailAction === 'clear' ? '' : before ? String(before.email || '') : '';
     if (request.active) {
-      if (!lineUserId) fail_('VALIDATION_FAILED', 'ผู้รับที่เปิดใช้งานต้องมี LINE user ID');
-      lineUserId = validLineUserId_(lineUserId);
+      if (!email) fail_('VALIDATION_FAILED', 'ผู้รับที่เปิดใช้งานต้องมีอีเมล');
+      email = validEmailAddress_(email);
     }
-    if (lineUserId && recipients.some(function (row) { return row.id !== id && String(row.lineUserId || '').trim() === lineUserId; })) fail_('VALIDATION_FAILED', 'LINE user ID นี้ถูกใช้กับผู้รับอื่นแล้ว');
+    if (email && recipients.some(function (row) { return row.id !== id && String(row.email || '').trim().toLowerCase() === email.toLowerCase(); })) fail_('VALIDATION_FAILED', 'อีเมลนี้ถูกใช้กับผู้รับอื่นแล้ว');
     var stamp = new Date().toISOString();
-    var after = { id: id || Utilities.getUuid(), name: name, lineUserId: lineUserId, active: request.active, createdAt: before ? before.createdAt : stamp, updatedAt: stamp };
-    if (!before && recipients.length >= 2) fail_('DATA_LIMIT', 'ระบบรองรับผู้รับ LINE ได้ไม่เกิน 2 คน');
+    var after = { id: id || Utilities.getUuid(), name: name, lineUserId: legacyRecipientValue, active: request.active, createdAt: before ? before.createdAt : stamp, updatedAt: stamp, email: email };
+    if (!before && recipients.length >= DOCDUE_ROW_LIMIT_) fail_('DATA_LIMIT', 'รายชื่อผู้รับเต็มขีดจำกัดของชีต');
     var summary = recipientAuditImage_(after);
     var audit = { id: requestId, documentId: '', action: before ? 'recipient:update' : 'recipient:create', before: JSON.stringify(recipientAuditImage_(before)), after: JSON.stringify({ request: signature, recipient: summary }), actor: auth.email, at: stamp };
     var pendingKey = 'PENDING_RECIPIENT_' + requestId;
@@ -399,18 +465,42 @@ function saveRecipient(request) {
 }
 
 function ensureNotificationSchema_(book) {
-  var oldWidths = { Documents: 19, NotificationJobs: 12, NotificationAttempts: 4 };
-  Object.keys(oldWidths).forEach(function (name) {
+  var legacyWidths = { Documents: [19], Recipients: [6], NotificationJobs: [12, 15], NotificationAttempts: [4] };
+  Object.keys(legacyWidths).forEach(function (name) {
     var sheet = book.getSheetByName(name);
     var columns = DOCDUE_SCHEMA_[name];
-    if (!sheet || sheet.getLastColumn() !== oldWidths[name]) return;
-    var width = oldWidths[name];
+    if (!sheet) return;
+    var width = sheet.getLastColumn();
+    if (width === columns.length) {
+      var currentHeader = sheet.getRange(1, 1, 1, width).getValues()[0];
+      if (currentHeader.some(function (column, index) { return column !== columns[index]; })) return;
+      if (name === 'NotificationJobs') backfillNotificationChannels_(sheet, columns);
+      return;
+    }
+    if (legacyWidths[name].indexOf(width) === -1) return;
     var header = sheet.getRange(1, 1, 1, width).getValues()[0];
     if (header.some(function (column, index) { return column !== columns[index]; })) return;
     if (sheet.getMaxColumns() < columns.length) sheet.insertColumnsAfter(sheet.getMaxColumns(), columns.length - sheet.getMaxColumns());
-    sheet.getRange(1, width + 1, 1, columns.length - width).setValues([columns.slice(width)]);
+    var newColumns = columns.slice(width);
+    sheet.getRange(1, width + 1, 1, newColumns.length).setValues([newColumns]);
+    if (name === 'NotificationJobs') backfillNotificationChannels_(sheet, columns);
     SpreadsheetApp.flush();
   });
+}
+
+function backfillNotificationChannels_(sheet, columns) {
+  var dataRows = sheet.getLastRow() - 1;
+  if (dataRows < 1) return;
+  var rows = sheet.getRange(2, 1, dataRows, columns.length).getValues();
+  var channelIndex = columns.indexOf('channel');
+  var channels = rows.map(function (row) {
+    var hasJob = row.some(function (value, index) { return index !== channelIndex && value !== ''; });
+    return [row[channelIndex] || (hasJob ? 'line' : '')];
+  });
+  if (channels.some(function (row, index) { return row[0] !== rows[index][channelIndex]; })) {
+    sheet.getRange(2, channelIndex + 1, dataRows, 1).setValues(channels);
+    SpreadsheetApp.flush();
+  }
 }
 
 function scheduleRevision_(row) {
@@ -426,6 +516,8 @@ function notificationJobImage_(row) {
     var value = row[key];
     image[key] = value instanceof Date ? (key === 'dueDate' ? date_(value) : value.toISOString()) : value === undefined || value === null ? '' : value;
   });
+  if (!image.channel) image.channel = 'email';
+  if (['line', 'email'].indexOf(image.channel) === -1) fail_('DATA_INVALID', 'พบช่องทางงานแจ้งเตือนไม่ถูกต้อง');
   return image;
 }
 
@@ -434,7 +526,7 @@ function notificationJobs_(book) {
   uniqueIds_(jobs);
   var sending = jobs.filter(function (job) { return job.status === 'sending'; });
   if (!sending.length) return jobs;
-  // A recorded LINE result is authoritative after interruption between the
+  // A recorded delivery result is authoritative after interruption between the
   // attempt result and its job update. Check it before cancelling or retrying.
   var completed = readTable_(book, 'NotificationAttempts').filter(function (attempt) {
     return ['accepted', 'retry', 'needs_review', 'needs_fix'].indexOf(attempt.result) !== -1;
@@ -458,14 +550,24 @@ function writeNotificationJob_(book, job) {
 }
 
 function notificationUncertain_(job) {
-  return ['sending', 'retry', 'needs_review'].indexOf(job.status) !== -1 || job.lastError === 'LINE_RESULT_UNKNOWN';
+  return ['sending', 'retry', 'needs_review'].indexOf(job.status) !== -1 || job.lastError === 'MAIL_RESULT_UNKNOWN' || (notificationChannel_(job) !== 'email' && Boolean(job.lastError));
+}
+
+function notificationChannel_(job) {
+  var channel = String(job && job.channel || 'email');
+  if (['line', 'email'].indexOf(channel) === -1) fail_('DATA_INVALID', 'พบช่องทางงานแจ้งเตือนไม่ถูกต้อง');
+  return channel;
+}
+
+function notificationUnknownResultCode_(job) {
+  return notificationChannel_(job) === 'email' ? 'MAIL_RESULT_UNKNOWN' : 'LEGACY_RESULT_UNKNOWN';
 }
 
 function retireNotificationJobs_(book, status, predicate) {
   var changed = false;
   notificationJobs_(book).forEach(function (job) {
     if (!predicate(job) || ['accepted', 'cancelled', 'superseded'].indexOf(job.status) !== -1) return;
-    if (notificationUncertain_(job)) job.lastError = 'LINE_RESULT_UNKNOWN';
+    if (notificationUncertain_(job)) job.lastError = notificationUnknownResultCode_(job);
     job.status = status;
     writeNotificationJob_(book, job);
     changed = true;
@@ -485,11 +587,11 @@ function cancelChangedDocumentJobs_(book, before, after) {
   }
 }
 
-function notificationOwner_(event) {
+function notificationOwner_(event, triggerProperty) {
   var properties = PropertiesService.getScriptProperties();
   var email = (Session.getEffectiveUser().getEmail() || '').trim().toLowerCase();
   if (!email) fail_('ACCESS_DENIED', 'ต้องใช้บัญชีเจ้าของชีต');
-  if (event) verifyNotificationTrigger_(properties, event);
+  if (event) verifyNotificationTrigger_(properties, event, triggerProperty);
   else if ((Session.getActiveUser().getEmail() || '').trim().toLowerCase() !== email) fail_('ACCESS_DENIED', 'ต้องใช้บัญชีเจ้าของชีต');
   var book = openDatabase_(properties);
   var owner = book.getOwner();
@@ -497,8 +599,8 @@ function notificationOwner_(event) {
   return { email: email, properties: properties, book: book };
 }
 
-function verifyNotificationTrigger_(properties, event) {
-  if (!event || !event.triggerUid || String(event.triggerUid) !== properties.getProperty(DOCDUE_TRIGGER_PROPERTY_)) {
+function verifyNotificationTrigger_(properties, event, triggerProperty) {
+  if (!event || !event.triggerUid || String(event.triggerUid) !== properties.getProperty(triggerProperty || DOCDUE_TRIGGER_PROPERTY_)) {
     fail_('TRIGGER_NOT_REGISTERED', 'รอบตรวจต้องมาจาก Trigger ที่ลงทะเบียนไว้');
   }
 }
@@ -509,7 +611,7 @@ function notificationCommand_(operation) {
     console.log(JSON.stringify(result));
     return result;
   } catch (error) {
-    // Service errors can contain private Google and LINE request data.
+    // Service errors can contain private provider request data.
     fail_(error.safeCode || 'NOTIFICATION_FAILED', error.safeCode ? error.message : 'ยังยืนยันผลรอบแจ้งเตือนไม่ได้');
   }
 }
@@ -518,6 +620,9 @@ function installNotificationTrigger_() {
   return notificationCommand_(function () {
     return withDatabaseLock_(notificationOwner_(), function (auth, book) {
       Object.keys(DOCDUE_SCHEMA_).forEach(function (name) { readTable_(book, name); });
+      // Check authorization now so direct owner installs cannot bypass the
+      // MailApp readiness check in the temporary setup command.
+      remainingMailQuota_();
       var uid = auth.properties.getProperty(DOCDUE_TRIGGER_PROPERTY_);
       var current = null;
       ScriptApp.getProjectTriggers().forEach(function (trigger) {
@@ -526,10 +631,10 @@ function installNotificationTrigger_() {
         else ScriptApp.deleteTrigger(trigger);
       });
       if (!current) {
-        current = ScriptApp.newTrigger(DOCDUE_TRIGGER_HANDLER_).timeBased().atHour(8).everyDays(1).inTimezone(DOCDUE_TIMEZONE_).create();
+      current = ScriptApp.newTrigger(DOCDUE_TRIGGER_HANDLER_).timeBased().atHour(DOCDUE_TRIGGER_HOUR_).everyDays(1).inTimezone(DOCDUE_TIMEZONE_).create();
         auth.properties.setProperty(DOCDUE_TRIGGER_PROPERTY_, current.getUniqueId());
       }
-      return { triggerUid: current.getUniqueId(), reused: current.getUniqueId() === uid, timeZone: DOCDUE_TIMEZONE_, hour: 8 };
+    return { triggerUid: current.getUniqueId(), reused: current.getUniqueId() === uid, timeZone: DOCDUE_TIMEZONE_, hour: DOCDUE_TRIGGER_HOUR_ };
     });
   });
 }
@@ -556,6 +661,19 @@ function notificationDueDate_(endDate, milestone) {
   return (year < 0 ? '-' : '+') + String(Math.abs(year)).padStart(6, '0') + base.slice(4);
 }
 
+function storedNotificationDueDate_(value) {
+  var extended = typeof value === 'string' && /^([+-]\d{6,})(-\d{2}-\d{2})$/.exec(value);
+  if (!extended) return date_(value);
+  var year = Number(extended[1]);
+  if (!Number.isSafeInteger(year) || (year >= 0 && year <= 9999) || extended[1].slice(1) !== String(Math.abs(year)).padStart(6, '0')) {
+    fail_('DATA_INVALID', 'ปีของวันที่แจ้งเตือนไม่ถูกต้อง');
+  }
+  // Gregorian calendar rules repeat every 400 years, even beyond the range of Date.
+  var calendarYear = 2000 + (year % 400 + 400) % 400;
+  date_(String(calendarYear) + extended[2]);
+  return value;
+}
+
 function notificationMilestones_(document, today) {
   var days = array_(document.reminderDays);
   if (days.some(function (day) { return !Number.isSafeInteger(day) || day < 0; })) fail_('DATA_INVALID', 'พบรอบแจ้งเตือนไม่ถูกต้อง');
@@ -574,39 +692,70 @@ function notificationGroup_(book, documentId, recipientId, today) {
   uniqueIds_(recipients);
   var recipient = recipients.find(function (row) { return row.id === recipientId; });
   if (!recipient || !boolean_(recipient.active)) return null;
-  var target = String(recipient.lineUserId || '').trim();
-  if (!/^U[0-9a-f]{32}$/.test(target) || recipients.some(function (row) {
-    return row.id !== recipientId && String(row.lineUserId || '').trim() === target;
+  var target = String(recipient.email || '').trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(target) || target.length > 254 || recipients.some(function (row) {
+    return row.id !== recipientId && String(row.email || '').trim().toLowerCase() === target.toLowerCase();
   })) target = '';
-  return { document: document, recipientId: recipientId, target: target, due: due };
+  return { document: document, recipientId: recipientId, target: target, due: due, channel: 'email' };
 }
 
 function notificationJobFor_(group, jobs, milestone) {
   var document = group.document;
   var revision = scheduleRevision_(document);
+  var channel = group.channel || 'email';
   var existing = jobs.filter(function (job) {
-    return job.documentId === document.id && scheduleRevision_(job) === revision && job.milestoneDays === milestone && job.recipientId === group.recipientId;
+    return job.documentId === document.id && scheduleRevision_(job) === revision && job.milestoneDays === milestone && job.recipientId === group.recipientId && notificationChannel_(job) === channel;
   });
   if (existing.length > 1) fail_('DATA_INVALID', 'พบงานแจ้งเตือนซ้ำ');
   if (existing.length) return existing[0];
-  var id = digestText_(JSON.stringify([document.id, revision, milestone, group.recipientId]));
+  var id = digestText_(JSON.stringify([document.id, revision, milestone, group.recipientId, channel]));
   if (jobs.some(function (job) { return job.id === id; })) fail_('DATA_INVALID', 'พบรหัสงานแจ้งเตือนที่ข้อมูลไม่ตรงกัน');
   return notificationJobImage_({
     id: id, documentId: document.id,
-    scheduleRevision: revision, milestoneDays: milestone, recipientId: group.recipientId,
+    scheduleRevision: revision, milestoneDays: milestone, recipientId: group.recipientId, channel: channel,
     dueDate: notificationDueDate_(date_(document.endDate), milestone), status: 'pending', attemptCount: 0, keyAttemptCount: 0
   });
+}
+
+function legacyChannelJob_(jobs, group, milestone) {
+  if (notificationChannel_(group) !== 'email') return null;
+  var revision = scheduleRevision_(group.document);
+  var matches = jobs.filter(function (job) {
+    return job.documentId === group.document.id && scheduleRevision_(job) === revision && job.milestoneDays === milestone && job.recipientId === group.recipientId && notificationChannel_(job) !== 'email';
+  });
+  if (matches.length > 1) fail_('DATA_INVALID', 'พบงานแจ้งเตือนเดิมซ้ำ');
+  return matches[0] || null;
+}
+
+function reconcileLegacyChannelJob_(book, jobs, group, milestone) {
+  var legacy = legacyChannelJob_(jobs, group, milestone);
+  if (!legacy) return null;
+  // Historical records can prove a prior delivery attempt. Do not create a
+  // retrospective email for accepted or ambiguous records during the migration.
+  if (legacy.status === 'accepted') return legacy;
+  if (notificationUncertain_(legacy)) {
+    setNotificationStatus_(book, legacy, 'needs_review', 'LEGACY_RESULT_UNKNOWN');
+    return legacy;
+  }
+  if (['pending', 'needs_fix'].indexOf(legacy.status) !== -1) {
+    legacy.status = 'cancelled';
+    legacy.lastError = '';
+    writeNotificationJob_(book, legacy);
+    SpreadsheetApp.flush();
+  }
+  return null;
 }
 
 function prepareNotificationJob_(book, group) {
   var jobs = notificationJobs_(book);
   // Validate the latest identity before writing any skipped milestones.
-  var latest = notificationJobFor_(group, jobs, group.due[0]);
+  var latest = reconcileLegacyChannelJob_(book, jobs, group, group.due[0]) || notificationJobFor_(group, jobs, group.due[0]);
   var skipped = 0;
   group.due.slice(1).forEach(function (milestone) {
+    if (reconcileLegacyChannelJob_(book, jobs, group, milestone)) return;
     var older = notificationJobFor_(group, jobs, milestone);
     if (older.status === 'accepted' || older.status === 'superseded') return;
-    if (notificationUncertain_(older)) older.lastError = 'LINE_RESULT_UNKNOWN';
+    if (notificationUncertain_(older)) older.lastError = notificationUnknownResultCode_(older);
     older.status = 'superseded';
     writeNotificationJob_(book, older);
     skipped++;
@@ -620,10 +769,12 @@ function runNotificationTrigger_(event) {
     if (!event) fail_('TRIGGER_NOT_REGISTERED', 'รอบตรวจต้องมาจาก Trigger ที่ลงทะเบียนไว้');
     var auth = notificationOwner_(event);
     var start = new Date();
-    var hour = Utilities.formatDate(start, DOCDUE_TIMEZONE_, 'HH');
+    var deadline = start.getTime() + DOCDUE_NOTIFICATION_RUN_MAX_MS_;
+    var hour = Number(Utilities.formatDate(start, DOCDUE_TIMEZONE_, 'HH'));
     var today = notificationDay_(start);
-    var report = { checkDate: today, status: hour === '08' ? 'checked' : 'outside_window', outcomes: {}, superseded: 0 };
-    if (hour !== '08') return report;
+    var inWindow = hour === DOCDUE_TRIGGER_HOUR_;
+    var report = { checkDate: today, status: inWindow ? 'checked' : 'outside_window', outcomes: {}, superseded: 0 };
+    if (!inWindow) return report;
     var pairs = withDatabaseLock_(auth, function (_, book) {
       verifyNotificationTrigger_(auth.properties, event);
       var documents = readTable_(book, 'Documents');
@@ -637,23 +788,42 @@ function runNotificationTrigger_(event) {
       });
     });
     pairs.forEach(function (pair) {
+      if (new Date().getTime() >= deadline) {
+        report.outcomes.deferred = (report.outcomes.deferred || 0) + 1;
+        return;
+      }
       var status = withDatabaseLock_(auth, function (_, book) {
         verifyNotificationTrigger_(auth.properties, event);
         var now = new Date();
         if (notificationDay_(now) !== today) return 'deferred';
-        var group = notificationGroup_(book, pair.documentId, pair.recipientId, today);
-        if (!group) return 'ineligible';
-        var prepared = prepareNotificationJob_(book, group);
-        report.superseded += prepared.skipped;
-        return processNotificationJob_(auth, book, group, prepared.latest, now, false);
+        try {
+          var group = notificationGroup_(book, pair.documentId, pair.recipientId, today);
+          if (!group) return 'ineligible';
+          var prepared = prepareNotificationJob_(book, group);
+          report.superseded += prepared.skipped;
+          return processNotificationJob_(auth, book, group, prepared.latest, now, false);
+        } catch (error) {
+          // Lock, trigger verification and shared recovery run outside this boundary.
+          var code = error.safeCode || 'NOTIFICATION_FAILED';
+          if (['DATA_INVALID', 'DATA_LIMIT', 'NOTIFICATION_FAILED'].indexOf(code) === -1) throw error;
+          if (!report.failures) report.failures = {};
+          report.failures[code] = (report.failures[code] || 0) + 1;
+          return 'failed';
+        }
       });
       report.outcomes[status] = (report.outcomes[status] || 0) + 1;
     });
+    if (report.outcomes.failed === pairs.length && pairs.length) {
+      report.status = 'failed';
+      console.log(JSON.stringify(report));
+      fail_('NOTIFICATION_FAILED', 'ยังยืนยันผลรอบแจ้งเตือนไม่ได้');
+    }
+    if (report.outcomes.failed) report.status = 'partial_failure';
     return report;
   });
 }
 
-function notificationPayload_(book, group, day) {
+function notificationMessage_(book, group, day) {
   var document = group.document;
   var branch = readTable_(book, 'Branches').find(function (row) { return row.id === document.branchId; });
   if (!branch) fail_('DATA_INVALID', 'ไม่พบสาขาของเอกสารที่จะส่งแจ้งเตือน');
@@ -661,7 +831,23 @@ function notificationPayload_(book, group, day) {
   var days = notificationOrdinal_(endDate) - notificationOrdinal_(day);
   var remaining = days < 0 ? 'เกินกำหนด ' + -days + ' วัน' : days === 0 ? 'ครบกำหนดวันนี้' : 'เหลือ ' + days + ' วัน';
   var text = ['แจ้งเตือนเอกสาร DocDue', text_(document.name), text_(document.detail), 'สาขา ' + text_(branch.name), 'วันสิ้นสุด ' + endDate.split('-').reverse().join('/'), remaining].join('\n');
-  return JSON.stringify({ to: group.target, messages: [{ type: 'text', text: text }] });
+  return { text: text, remaining: remaining };
+}
+
+function emailNotificationPayload_(book, group, day) {
+  var message = notificationMessage_(book, group, day);
+  return { to: group.target, subject: 'DocDue: ' + text_(group.document.name) + ' — ' + message.remaining, body: message.text };
+}
+
+function remainingMailQuota_() {
+  try {
+    var quota = MailApp.getRemainingDailyQuota();
+    if (!Number.isSafeInteger(quota) || quota < 0) fail_('MAIL_CONFIG_REQUIRED', 'ตรวจโควตาอีเมลของบัญชีเจ้าของระบบไม่ได้');
+    return quota;
+  } catch (error) {
+    if (error.safeCode) throw error;
+    fail_('MAIL_CONFIG_REQUIRED', 'บัญชีเจ้าของระบบต้องอนุญาตสิทธิ์ส่งอีเมลก่อนติดตั้งหรือรันการแจ้งเตือน');
+  }
 }
 
 function setNotificationStatus_(book, job, status, code) {
@@ -681,83 +867,48 @@ function notificationConfirmation_(job, group) {
 function processNotificationJob_(auth, book, group, job, now, manual) {
   if (job.status === 'accepted') return 'already_accepted';
   if (job.status === 'superseded') return job.status;
-  // A legacy attempt without a durable request fingerprint might already have sent.
-  var uncertain = notificationUncertain_(job) || (job.attemptCount > 0 && !job.requestHash);
+  if (notificationChannel_(job) !== 'email') {
+    return setNotificationStatus_(book, job, 'needs_review', 'LEGACY_RESULT_UNKNOWN');
+  }
+  return processEmailNotificationJob_(auth, book, group, job, now, manual);
+}
+
+function processEmailNotificationJob_(auth, book, group, job, now, manual) {
+  var uncertain = notificationUncertain_(job);
   if (job.status === 'cancelled' && uncertain) {
-    return setNotificationStatus_(book, job, 'needs_review', 'LINE_RESULT_UNKNOWN');
+    return setNotificationStatus_(book, job, 'needs_review', 'MAIL_RESULT_UNKNOWN');
   }
   if (!manual && (job.status === 'needs_fix' || job.status === 'needs_review')) return job.status;
   if (['pending', 'cancelled', 'sending', 'retry', 'needs_fix', 'needs_review'].indexOf(job.status) === -1) {
-    return setNotificationStatus_(book, job, 'needs_review', 'LINE_RESULT_UNKNOWN');
+    return setNotificationStatus_(book, job, 'needs_review', 'MAIL_RESULT_UNKNOWN');
   }
-
-  var token = (auth.properties.getProperty('LINE_CHANNEL_ACCESS_TOKEN') || '').trim();
-  if (!group.target || !token) {
-    return setNotificationStatus_(book, job, uncertain ? 'needs_review' : 'needs_fix', uncertain ? 'LINE_RESULT_UNKNOWN' : !group.target ? 'RECIPIENT_UNAVAILABLE' : 'LINE_CONFIG_REQUIRED');
+  if (!group.target) return setNotificationStatus_(book, job, uncertain ? 'needs_review' : 'needs_fix', uncertain ? 'MAIL_RESULT_UNKNOWN' : 'RECIPIENT_UNAVAILABLE');
+  if (uncertain && !manual) return setNotificationStatus_(book, job, 'needs_review', 'MAIL_RESULT_UNKNOWN');
+  if (uncertain && auth.properties.getProperty('DOCDUE_NOTIFICATION_RETRY_CONFIRMATION') !== notificationConfirmation_(job, group)) {
+    fail_('CONFIRMATION_REQUIRED', 'กรุณาตรวจกล่องจดหมายและยืนยันงานจากรายงานล่าสุดก่อนลองส่งอีเมลใหม่');
   }
-  var today = notificationDay_(now);
-  var keyStart = new Date(job.retryStartedAt);
-  var elapsed = now.getTime() - keyStart.getTime();
-  var reuse = false;
-  var payload;
-  var requestHash;
-  if (uncertain && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(job.retryKey) && elapsed >= 0 && elapsed < DOCDUE_DAY_MS_) {
-    payload = notificationPayload_(book, group, notificationDay_(keyStart));
-    requestHash = digestText_(JSON.stringify([token, payload]));
-    reuse = requestHash === job.requestHash;
-  }
-  if (uncertain && !manual) {
-    if (!reuse || job.keyAttemptCount !== 1) return setNotificationStatus_(book, job, 'needs_review', 'LINE_RESULT_UNKNOWN');
-    var lastAttempt = new Date(job.lastAttemptAt);
-    if (!Number.isFinite(lastAttempt.getTime()) || lastAttempt > now) return setNotificationStatus_(book, job, 'needs_review', 'LINE_RESULT_UNKNOWN');
-    if (notificationDay_(lastAttempt) === today) return 'retry_wait';
-  }
-  if (uncertain && manual && auth.properties.getProperty('DOCDUE_NOTIFICATION_RETRY_CONFIRMATION') !== notificationConfirmation_(job, group)) {
-    fail_('CONFIRMATION_REQUIRED', 'กรุณาตรวจผล LINE และยืนยันงานจากรายงานล่าสุดก่อนลองใหม่');
-  }
-  if (!reuse) {
-    payload = notificationPayload_(book, group, today);
-    requestHash = digestText_(JSON.stringify([token, payload]));
-  }
-  return sendNotificationJob_(auth, book, job, now, token, payload, requestHash, reuse, uncertain, manual);
-}
-
-function pushLine_(token, retryKey, payload) {
-  return UrlFetchApp.fetch('https://api.line.me/v2/bot/message/push', {
-    method: 'post', contentType: 'application/json', muteHttpExceptions: true, followRedirects: false, timeoutSeconds: 15,
-    headers: { Authorization: 'Bearer ' + token, 'X-Line-Retry-Key': retryKey }, payload: payload
-  });
-}
-
-function notificationLineResult_(token, retryKey, payload) {
+  var quota;
   try {
-    var response = pushLine_(token, retryKey, payload);
-    var status = response.getResponseCode();
-    if (status >= 200 && status < 300) return { code: '', accepted: true };
-    if (status === 409) {
-      var headers = response.getAllHeaders();
-      var acceptedId = Object.keys(headers).find(function (key) {
-        return key.toLowerCase() === 'x-line-accepted-request-id' && String(headers[key] || '').trim();
-      });
-      if (acceptedId) return { code: '', accepted: true };
-    }
-    return { code: lineErrorCode_(status), transient: status >= 500 && status < 600 };
-  } catch (_) {
-    return { code: 'LINE_RESULT_UNKNOWN', transient: true };
+    quota = remainingMailQuota_();
+  } catch (error) {
+    if (error.safeCode) return setNotificationStatus_(book, job, 'needs_fix', error.safeCode);
+    throw error;
   }
+  if (quota < 1) return setNotificationStatus_(book, job, 'needs_fix', 'MAIL_QUOTA_EXCEEDED');
+  return sendEmailNotificationJob_(auth, book, job, now, emailNotificationPayload_(book, group, notificationDay_(now)), uncertain, manual);
 }
 
-function sendNotificationJob_(auth, book, job, now, token, payload, requestHash, reuse, uncertain, manual) {
+function sendEmailNotificationJob_(auth, book, job, now, payload, uncertain, manual) {
   var attempts = checkedTableSheet_(book, 'NotificationAttempts');
   var index = attempts.getLastRow() + 1;
   if (index > 10001) fail_('DATA_LIMIT', 'ประวัติการส่งแจ้งเตือนเต็ม');
   var stamp = now.toISOString();
   job.status = 'sending';
-  job.retryKey = reuse ? job.retryKey : validRequestId_(Utilities.getUuid());
-  job.retryStartedAt = reuse ? job.retryStartedAt : stamp;
-  job.requestHash = requestHash;
+  job.retryKey = validRequestId_(Utilities.getUuid());
+  job.retryStartedAt = stamp;
+  job.requestHash = digestText_(JSON.stringify([payload.to, payload.subject, payload.body]));
   job.attemptCount = Number(job.attemptCount || 0) + 1;
-  job.keyAttemptCount = reuse ? Number(job.keyAttemptCount || 0) + 1 : 1;
+  job.keyAttemptCount = 1;
   job.lastAttemptAt = stamp;
   job.lastError = '';
   var attempt = { jobId: job.id, attemptAt: stamp, result: 'sending', errorCode: '', attemptNumber: job.attemptCount, completedAt: '' };
@@ -765,20 +916,15 @@ function sendNotificationJob_(auth, book, job, now, token, payload, requestHash,
   writeObject_(attempts, index, 'NotificationAttempts', attempt);
   SpreadsheetApp.flush();
   if (manual && uncertain) auth.properties.deleteProperty('DOCDUE_NOTIFICATION_RETRY_CONFIRMATION');
-
-  // Lock acquisition, Sheets writes, and flush can cross the LINE key cutoff.
-  var keyAge = new Date().getTime() - Date.parse(job.retryStartedAt);
-  var result = reuse && !(keyAge >= 0 && keyAge < DOCDUE_DAY_MS_) ? { code: 'LINE_RETRY_EXPIRED' } : notificationLineResult_(token, job.retryKey, payload);
-  if (result.accepted) {
+  try {
+    MailApp.sendEmail({ to: payload.to, subject: payload.subject, body: payload.body });
     attempt.result = 'accepted';
-  } else if (result.transient && job.keyAttemptCount === 1) {
-    attempt.result = 'retry';
-  } else if (reuse || result.code === 'LINE_RESULT_UNKNOWN') {
+  } catch (_) {
+    // Apps Script does not expose a delivery receipt. A thrown send may have
+    // reached Google, so require an owner review before any later resend.
     attempt.result = 'needs_review';
-  } else {
-    attempt.result = 'needs_fix';
+    attempt.errorCode = 'MAIL_RESULT_UNKNOWN';
   }
-  attempt.errorCode = result.code;
   attempt.completedAt = new Date().toISOString();
   writeObject_(attempts, index, 'NotificationAttempts', attempt);
   SpreadsheetApp.flush();
@@ -790,11 +936,13 @@ function sendNotificationJob_(auth, book, job, now, token, payload, requestHash,
 
 function applyNotificationResult_(job, attempt) {
   job.status = attempt.result;
-  job.lastError = job.status === 'needs_review' ? 'LINE_RESULT_UNKNOWN' : attempt.errorCode;
+  job.lastError = job.status === 'needs_review' ? notificationUnknownResultCode_(job) : attempt.errorCode;
   if (job.status === 'accepted') job.acceptedAt = new Date(attempt.completedAt).toISOString();
 }
 
 function notificationRetryGroup_(book, job, now) {
+  // Historical jobs are evidence only and must never be retried implicitly.
+  if (notificationChannel_(job) !== 'email') return null;
   var group = notificationGroup_(book, job.documentId, job.recipientId, notificationDay_(now));
   return group && scheduleRevision_(group.document) === scheduleRevision_(job) && group.due[0] === job.milestoneDays ? group : null;
 }
@@ -830,7 +978,7 @@ function retryNotificationJobs_() {
   });
 }
 
-function sendLineTest(request) {
+function sendEmailTest(request) {
   return withDatabase_(function (auth, book) {
     if (!request || typeof request !== 'object' || Array.isArray(request) || typeof request.recipientId !== 'string' || !request.recipientId.trim() || request.recipientId.length > 150) fail_('VALIDATION_FAILED', 'กรุณาเลือกผู้รับที่ถูกต้อง');
     var requestId = validRequestId_(request.requestId);
@@ -841,97 +989,207 @@ function sendLineTest(request) {
     var repeated = audits.find(function (row) { return row.id === requestId; });
     if (repeated) {
       var prior;
-      try { prior = JSON.parse(repeated.after); } catch (_) { fail_('DATA_INVALID', 'ประวัติการทดสอบ LINE ไม่ถูกต้อง'); }
+      try { prior = JSON.parse(repeated.after); } catch (_) { fail_('DATA_INVALID', 'ประวัติการทดสอบอีเมลไม่ถูกต้อง'); }
       if (repeated.actor !== auth.email || prior.request !== signature) fail_('REQUEST_REUSED', 'รหัสคำขอนี้ถูกใช้กับข้อมูลอื่นแล้ว');
       if (prior.state === 'accepted') return { ok: true, data: { accepted: true } };
-      if (prior.state === 'failed') fail_(prior.errorCode || 'LINE_SEND_FAILED', lineErrorMessage_(prior.errorCode));
-      failLinePending_(repeated.id);
+      if (prior.state === 'queued' && auth.properties.getProperty(DOCDUE_EMAIL_TEST_QUEUE_PREFIX_ + requestId)) {
+        return { ok: true, data: { queued: true, requestId: requestId } };
+      }
+      if (prior.state === 'queued') fail_('MAIL_TEST_QUEUE_UNAVAILABLE', mailErrorMessage_('MAIL_TEST_QUEUE_UNAVAILABLE'));
+      if (prior.state === 'failed') fail_(prior.errorCode || 'MAIL_SEND_FAILED', mailErrorMessage_(prior.errorCode));
+      failMailPending_(repeated.id);
     }
-    var recipients = readTable_(book, 'Recipients');
-    uniqueIds_(recipients);
-    var recipient = recipients.find(function (row) { return row.id === request.recipientId; });
-    if (!recipient || !boolean_(recipient.active)) fail_('RECIPIENT_UNAVAILABLE', 'ผู้รับนี้ไม่มีอยู่หรือปิดใช้งานแล้ว');
-    if (request.recipientVersion !== digestText_(JSON.stringify(recipientRowImage_(recipient)))) fail_('RECIPIENT_CHANGED', 'ข้อมูลผู้รับเปลี่ยนแล้ว กรุณาโหลดหน้าใหม่และเลือกผู้รับอีกครั้ง');
-    var userId = validLineUserId_(recipient.lineUserId);
-    var token = (auth.properties.getProperty('LINE_CHANNEL_ACCESS_TOKEN') || '').trim();
-    if (!token) fail_('LINE_CONFIG_REQUIRED', 'ผู้ดูแลต้องตั้งค่า LINE channel access token ใน Script Properties ก่อน');
+    if (request.statusOnly === true) fail_('NOT_FOUND', 'ไม่พบคำขอทดสอบอีเมล');
+    var queued = mailTestQueue_(auth.properties).find(function (entry) { return entry.recipientId === request.recipientId; });
+    if (queued && audits.some(function (row) { return row.id === queued.id && row.action === 'email-test-queued'; })) {
+      if (queued.actor === auth.email && queued.request === signature) return { ok: true, data: { queued: true, requestId: queued.id } };
+      fail_('MAIL_TEST_ALREADY_QUEUED', mailErrorMessage_('MAIL_TEST_ALREADY_QUEUED'));
+    }
+    if (queued) auth.properties.deleteProperty(DOCDUE_EMAIL_TEST_QUEUE_PREFIX_ + queued.id);
+    var target = mailTestTarget_(book, request);
+    var uncertain = mailTestUncertain_(audits, request.recipientId, acknowledgeUncertainRequestId, auth.email, auth.owner);
     var auditSheet = book.getSheetByName('AuditLog');
     if (auditSheet.getLastRow() >= 10001) fail_('DATA_LIMIT', 'ประวัติเกินขอบเขตรุ่นนี้ กรุณาติดต่อผู้ดูแล');
-    var uncertain = [];
-    audits.forEach(function (row) {
-      if (row.action !== 'line-test-sending' && row.action !== 'line-test-unknown') return;
-      var result;
-      try { result = JSON.parse(row.after); } catch (_) { fail_('DATA_INVALID', 'ประวัติการทดสอบ LINE ไม่ถูกต้อง'); }
-      if (result.recipientId === recipient.id && (result.state === 'sending' || result.state === 'unknown')) uncertain.push({ row: row, result: result });
-    });
-    var latestUncertain = uncertain.length ? uncertain[uncertain.length - 1] : null;
-    if (latestUncertain && acknowledgeUncertainRequestId !== latestUncertain.row.id) failLinePending_(latestUncertain.row.id);
-    var retryKey = validRequestId_(Utilities.getUuid());
-    var lineTargetHash = digestText_(userId);
-    var retryStartedAt = new Date().toISOString();
-    var reusingKey = false;
-    if (acknowledgeUncertainRequestId) {
-      if (!latestUncertain || latestUncertain.row.id !== acknowledgeUncertainRequestId) fail_('VALIDATION_FAILED', 'ไม่พบผลส่งที่ต้องตรวจสอบ');
-      var acknowledgedResult = latestUncertain.result;
-      if (acknowledgedResult.recipientId !== recipient.id || (acknowledgedResult.state !== 'sending' && acknowledgedResult.state !== 'unknown')) fail_('VALIDATION_FAILED', 'ผลส่งที่เลือกไม่ตรงกับผู้รับหรือสถานะ');
-      var priorRetryKey = acknowledgedResult.retryKey ? validRequestId_(acknowledgedResult.retryKey) : '';
-      var priorAt = Date.parse(acknowledgedResult.retryStartedAt || latestUncertain.row.at);
-      var now = Date.now();
-      if (priorRetryKey && acknowledgedResult.lineTargetHash === lineTargetHash && Number.isFinite(priorAt) && priorAt <= now && now - priorAt < 24 * 60 * 60 * 1000) {
-        retryKey = priorRetryKey;
-        retryStartedAt = new Date(priorAt).toISOString();
-        reusingKey = true;
-      }
+    var audit = { id: requestId, documentId: '', before: '', actor: auth.email, at: new Date().toISOString() };
+    var data = { request: signature, recipientId: request.recipientId, channel: 'email' };
+    var row = auditSheet.getLastRow() + 1;
+    if (auth.email !== auth.owner) {
+      if (!auth.properties.getProperty(DOCDUE_EMAIL_TEST_TRIGGER_PROPERTY_)) fail_('MAIL_TEST_QUEUE_UNAVAILABLE', mailErrorMessage_('MAIL_TEST_QUEUE_UNAVAILABLE'));
+      auth.properties.setProperty(DOCDUE_EMAIL_TEST_QUEUE_PREFIX_ + requestId, JSON.stringify(Object.assign({ id: requestId, actor: auth.email, at: audit.at }, data)));
+      writeMailTestState_(auditSheet, row, audit, data, 'queued');
+      return { ok: true, data: { queued: true, requestId: requestId } };
     }
-    var stamp = new Date().toISOString();
-    var audit = { id: requestId, documentId: '', action: 'line-test-sending', before: '', after: JSON.stringify({ request: signature, recipientId: recipient.id, state: 'sending', retryKey: retryKey, retryStartedAt: retryStartedAt, lineTargetHash: lineTargetHash }), actor: auth.email, at: stamp };
-    writeObject_(auditSheet, auditSheet.getLastRow() + 1, 'AuditLog', audit);
-    SpreadsheetApp.flush();
-    // Persist the successor's retry key before retiring any uncertain predecessor.
-    uncertain.forEach(function (pending) {
-      pending.row.action = 'line-test-checked';
-      pending.row.after = JSON.stringify(Object.assign({}, pending.result, { state: 'checked-no-message', errorCode: 'LINE_RESULT_UNKNOWN' }));
-      writeObject_(auditSheet, physicalRow_(auditSheet, pending.row.id), 'AuditLog', pending.row);
-    });
-    if (uncertain.length) SpreadsheetApp.flush();
-    var keyAge = Date.now() - Date.parse(retryStartedAt);
-    var payload = JSON.stringify({ to: userId, messages: [{ type: 'text', text: 'ข้อความทดสอบจากระบบ DocDue' }] });
-    var errorCode = reusingKey && !(keyAge >= 0 && keyAge < DOCDUE_DAY_MS_) ? 'LINE_RESULT_UNKNOWN' : notificationLineResult_(token, retryKey, payload).code;
-    if (reusingKey && errorCode) errorCode = 'LINE_RESULT_UNKNOWN';
-    audit.action = errorCode ? (errorCode === 'LINE_RESULT_UNKNOWN' ? 'line-test-unknown' : 'line-test-failed') : 'line-test-accepted';
-    audit.after = JSON.stringify({ request: signature, recipientId: recipient.id, state: errorCode ? (errorCode === 'LINE_RESULT_UNKNOWN' ? 'unknown' : 'failed') : 'accepted', retryKey: retryKey, retryStartedAt: retryStartedAt, lineTargetHash: lineTargetHash, errorCode: errorCode || '' });
-    writeObject_(auditSheet, physicalRow_(auditSheet, audit.id), 'AuditLog', audit);
-    SpreadsheetApp.flush();
-    if (errorCode) fail_(errorCode, lineErrorMessage_(errorCode));
+    checkMailTestQuota_();
+    var errorCode = deliverMailTest_(auditSheet, row, audit, data, target, uncertain);
+    if (errorCode) fail_(errorCode, mailErrorMessage_(errorCode));
     return { ok: true, data: { accepted: true } };
-  }, 'LINE_SEND_FAILED');
+  }, 'MAIL_SEND_FAILED');
 }
 
-function lineErrorCode_(status) {
-  if (status === 400) return 'LINE_REQUEST_REJECTED';
-  if (status === 401) return 'LINE_AUTH_FAILED';
-  if (status === 403) return 'LINE_PERMISSION_DENIED';
-  if (status === 429) return 'LINE_QUOTA_EXCEEDED';
-  if (status >= 300) return 'LINE_RESULT_UNKNOWN';
-  return 'LINE_SEND_FAILED';
+function mailTestTarget_(book, request) {
+  var recipients = readTable_(book, 'Recipients');
+  uniqueIds_(recipients);
+  var recipient = recipients.find(function (row) { return row.id === request.recipientId; });
+  if (!recipient || !boolean_(recipient.active)) fail_('RECIPIENT_UNAVAILABLE', 'ผู้รับนี้ไม่มีอยู่หรือปิดใช้งานแล้ว');
+  if (request.recipientVersion !== digestText_(JSON.stringify(recipientRowImage_(recipient)))) fail_('RECIPIENT_CHANGED', 'ข้อมูลผู้รับเปลี่ยนแล้ว กรุณาโหลดหน้าใหม่และเลือกผู้รับอีกครั้ง');
+  var target = String(recipient.email || '').trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(target) || target.length > 254 || recipients.some(function (row) {
+    return row.id !== recipient.id && String(row.email || '').trim().toLowerCase() === target.toLowerCase();
+  })) fail_('RECIPIENT_UNAVAILABLE', 'ผู้รับนี้ยังไม่มีอีเมลที่พร้อมส่ง');
+  return target;
 }
 
-function lineErrorMessage_(code) {
+function mailTestUncertain_(audits, recipientId, acknowledgement, requester, owner) {
+  var uncertain = [];
+  audits.forEach(function (row) {
+    if (row.action !== 'email-test-sending' && row.action !== 'email-test-unknown') return;
+    var result;
+    try { result = JSON.parse(row.after); } catch (_) { fail_('DATA_INVALID', 'ประวัติการทดสอบอีเมลไม่ถูกต้อง'); }
+    if (result.recipientId === recipientId && (result.state === 'sending' || result.state === 'unknown')) uncertain.push({ row: row, result: result });
+  });
+  var latest = uncertain.length ? uncertain[uncertain.length - 1].row : null;
+  if (latest && requester !== owner && uncertain.some(function (item) { return item.row.actor !== requester; })) {
+    fail_('MAIL_TEST_OWNER_REVIEW', mailErrorMessage_('MAIL_TEST_OWNER_REVIEW'));
+  }
+  if (latest && acknowledgement !== latest.id) failMailPending_(latest.id);
+  if (acknowledgement && !latest) fail_('VALIDATION_FAILED', 'ไม่พบผลส่งที่ต้องตรวจสอบ');
+  return uncertain;
+}
+
+function checkMailTestQuota_() {
+  if (remainingMailQuota_() < 1) fail_('MAIL_QUOTA_EXCEEDED', mailErrorMessage_('MAIL_QUOTA_EXCEEDED'));
+}
+
+function writeMailTestState_(sheet, row, audit, data, state, errorCode) {
+  audit.action = 'email-test-' + state;
+  audit.after = JSON.stringify(Object.assign({}, data, { state: state, errorCode: errorCode || '' }));
+  writeObject_(sheet, row, 'AuditLog', audit);
+  SpreadsheetApp.flush();
+}
+
+function deliverMailTest_(sheet, row, audit, data, target, uncertain, queueProperties) {
+  writeMailTestState_(sheet, row, audit, data, 'sending');
+  // The queue entry is consumed before delivery. An interrupted send is reviewed, never retried automatically.
+  if (queueProperties) queueProperties.deleteProperty(DOCDUE_EMAIL_TEST_QUEUE_PREFIX_ + audit.id);
+  uncertain.forEach(function (pending) {
+    pending.row.action = 'email-test-checked';
+    pending.row.after = JSON.stringify(Object.assign({}, pending.result, { state: 'checked-no-message', errorCode: 'MAIL_RESULT_UNKNOWN' }));
+    writeObject_(sheet, physicalRow_(sheet, pending.row.id), 'AuditLog', pending.row);
+  });
+  if (uncertain.length) SpreadsheetApp.flush();
+  var errorCode = '';
+  try {
+    MailApp.sendEmail({ to: target, subject: '[ทดสอบ] DocDue', body: 'ข้อความทดสอบจากระบบ DocDue' });
+  } catch (_) {
+    errorCode = 'MAIL_RESULT_UNKNOWN';
+  }
+  writeMailTestState_(sheet, row, audit, data, errorCode ? 'unknown' : 'accepted', errorCode);
+  return errorCode;
+}
+
+function mailTestQueue_(properties) {
+  var entries = properties.getProperties();
+  return Object.keys(entries).filter(function (key) {
+    return key.indexOf(DOCDUE_EMAIL_TEST_QUEUE_PREFIX_) === 0;
+  }).map(function (key) { return JSON.parse(entries[key]); });
+}
+
+function installEmailTestTrigger_() {
+  return notificationCommand_(function () {
+    return withDatabaseLock_(notificationOwner_(), function (auth) {
+      remainingMailQuota_();
+      var key = DOCDUE_EMAIL_TEST_TRIGGER_PROPERTY_;
+      var uid = auth.properties.getProperty(key);
+      var current = null;
+      ScriptApp.getProjectTriggers().forEach(function (trigger) {
+        if (trigger.getHandlerFunction() !== 'runEmailTestTrigger_') return;
+        if (trigger.getUniqueId() === uid && trigger.getEventType() === ScriptApp.EventType.CLOCK) current = trigger;
+        else ScriptApp.deleteTrigger(trigger);
+      });
+      if (!current) {
+        current = ScriptApp.newTrigger('runEmailTestTrigger_').timeBased().everyMinutes(5).create();
+        auth.properties.setProperty(key, current.getUniqueId());
+      }
+      return { reused: current.getUniqueId() === uid, intervalMinutes: 5 };
+    });
+  });
+}
+
+function runEmailTestTrigger_(event) {
+  return notificationCommand_(function () {
+    var properties = PropertiesService.getScriptProperties();
+    verifyNotificationTrigger_(properties, event, DOCDUE_EMAIL_TEST_TRIGGER_PROPERTY_);
+    if (!mailTestQueue_(properties).length) return { processed: 0 };
+    return withDatabaseLock_(notificationOwner_(event, DOCDUE_EMAIL_TEST_TRIGGER_PROPERTY_), function (auth, book) {
+      var audits = readTable_(book, 'AuditLog');
+      uniqueIds_(audits);
+      var editors = book.getEditors().map(function (user) { return (user.getEmail() || '').trim().toLowerCase(); });
+      var sheet = book.getSheetByName('AuditLog');
+      var entries = mailTestQueue_(properties).sort(function (a, b) { return a.at.localeCompare(b.at); }).slice(0, 5);
+      entries.forEach(function (entry) {
+        var key = DOCDUE_EMAIL_TEST_QUEUE_PREFIX_ + entry.id;
+        var audit = audits.find(function (row) { return row.id === entry.id && row.actor === entry.actor && row.at === entry.at && row.action === 'email-test-queued'; });
+        var data = { request: entry.request, recipientId: entry.recipientId, channel: 'email' };
+        if (!audit || audit.after !== JSON.stringify(Object.assign({}, data, { state: 'queued', errorCode: '' }))) {
+          properties.deleteProperty(key);
+          return;
+        }
+        var row = physicalRow_(sheet, audit.id);
+        var request = JSON.parse(entry.request);
+        var target;
+        var uncertain;
+        try {
+          if (editors.indexOf(entry.actor) === -1 && entry.actor !== auth.email) fail_('ACCESS_DENIED', 'ผู้ขอส่งไม่มีสิทธิ์เข้าถึงแล้ว');
+          target = mailTestTarget_(book, request);
+          uncertain = mailTestUncertain_(audits, entry.recipientId, request.acknowledgeUncertainRequestId, entry.actor, auth.email);
+          checkMailTestQuota_();
+        } catch (error) {
+          var code = error.safeCode === 'MAIL_RESULT_UNKNOWN' ? 'MAIL_TEST_OWNER_REVIEW' : error.safeCode;
+          var knownRejection = ['ACCESS_DENIED', 'RECIPIENT_CHANGED', 'RECIPIENT_UNAVAILABLE', 'VALIDATION_FAILED', 'MAIL_CONFIG_REQUIRED', 'MAIL_QUOTA_EXCEEDED', 'MAIL_TEST_OWNER_REVIEW'].indexOf(code) !== -1;
+          writeMailTestState_(sheet, row, audit, data, 'failed', knownRejection ? code : 'MAIL_TEST_REJECTED');
+          properties.deleteProperty(key);
+          return;
+        }
+        deliverMailTest_(sheet, row, audit, data, target, uncertain, properties);
+      });
+      return { processed: entries.length };
+    });
+  });
+}
+
+function mailErrorMessage_(code) {
   var messages = {
-    LINE_REQUEST_REJECTED: 'LINE ปฏิเสธคำขอ ตรวจสอบ LINE user ID และสถานะเพื่อนกับ OA',
-    LINE_AUTH_FAILED: 'LINE ปฏิเสธ channel access token กรุณาให้ผู้ดูแลตรวจการตั้งค่า',
-    LINE_PERMISSION_DENIED: 'ช่องทาง LINE ไม่มีสิทธิ์ส่งถึงผู้รับนี้',
-    LINE_QUOTA_EXCEEDED: 'โควตา LINE ไม่พอหรือถึงขีดจำกัด กรุณาตรวจสอบก่อนลองอีกครั้ง',
-    LINE_SERVICE_ERROR: 'บริการ LINE ขัดข้องชั่วคราว กรุณาตรวจสถานะก่อนลองอีกครั้ง',
-    LINE_RESULT_UNKNOWN: 'ยังยืนยันผลส่งทดสอบไม่ได้ กรุณาตรวจแชต LINE ก่อนส่งใหม่',
-    LINE_SEND_FAILED: 'ส่งข้อความทดสอบไม่สำเร็จ กรุณาให้ผู้ดูแลตรวจการตั้งค่า LINE'
+    MAIL_CONFIG_REQUIRED: 'บัญชีเจ้าของระบบยังไม่ได้อนุญาตสิทธิ์ส่งอีเมล',
+    MAIL_QUOTA_EXCEEDED: 'โควตาอีเมลของบัญชีเจ้าของระบบหมดสำหรับวันนี้',
+    MAIL_TEST_QUEUE_UNAVAILABLE: 'คิวทดสอบยังไม่พร้อม กรุณาให้เจ้าของชีตตรวจ Trigger',
+    MAIL_TEST_ALREADY_QUEUED: 'ผู้รับนี้มีคำขอทดสอบรอส่งอยู่',
+    MAIL_TEST_OWNER_REVIEW: 'ให้เจ้าของชีตตรวจผลคำขอก่อนหน้าก่อนส่งทดสอบอีกครั้ง',
+    MAIL_TEST_REJECTED: 'ระบบหยุดคำขอก่อนส่งอีเมล กรุณาให้เจ้าของชีตตรวจคิว',
+    MAIL_RESULT_UNKNOWN: 'ยังยืนยันผลส่งอีเมลไม่ได้ กรุณาตรวจกล่องจดหมายก่อนส่งใหม่',
+    MAIL_SEND_FAILED: 'ส่งอีเมลทดสอบไม่สำเร็จ กรุณาให้ผู้ดูแลตรวจการตั้งค่าอีเมล'
   };
-  return messages[code] || messages.LINE_SEND_FAILED;
+  return messages[code] || messages.MAIL_SEND_FAILED;
 }
 
-function validLineUserId_(value) {
-  if (typeof value !== 'string' || !/^U[0-9a-f]{32}$/.test(value.trim())) fail_('VALIDATION_FAILED', 'LINE user ID ต้องเป็น U ตามด้วยอักขระเลขฐานสิบหก 32 ตัว');
-  return value.trim();
+function validEmailAddress_(value) {
+  if (typeof value !== 'string') fail_('VALIDATION_FAILED', 'กรุณาระบุอีเมลผู้รับให้ถูกต้อง');
+  var email = value.trim();
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail_('VALIDATION_FAILED', 'กรุณาระบุอีเมลผู้รับให้ถูกต้อง');
+  return email;
+}
+
+function uniqueRecipientEmails_(rows) {
+  var emails = new Set();
+  rows.forEach(function (row) {
+    var email = String(row.email || '').trim();
+    if (!email) return;
+    var normalized = email.toLowerCase();
+    if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || emails.has(normalized)) {
+      fail_('DATA_INVALID', 'พบอีเมลผู้รับที่ไม่ถูกต้องหรือซ้ำกันในฐานข้อมูล');
+    }
+    emails.add(normalized);
+  });
+  return emails;
 }
 
 function recoverRecipientWrites_(book, properties) {
@@ -941,8 +1199,8 @@ function recoverRecipientWrites_(book, properties) {
     var transaction;
     try { transaction = JSON.parse(propertyMap[key]); } catch (_) { fail_('DATA_INVALID', 'ข้อมูลกู้คืนผู้รับที่ค้างไม่ถูกต้อง'); }
     var audit = transaction.audit;
-    var after = transaction.after;
-    var before = transaction.before;
+    var after = recipientRowImage_(transaction.after);
+    var before = transaction.before ? recipientRowImage_(transaction.before) : null;
     if (!audit || audit.id !== transaction.requestId || !after || !after.id || transaction.signature !== JSON.parse(audit.after).request) fail_('DATA_INVALID', 'ข้อมูลกู้คืนผู้รับที่ค้างไม่สมบูรณ์');
     var auditRows = readTable_(book, 'AuditLog');
     uniqueIds_(auditRows);
@@ -971,7 +1229,7 @@ function recoverRecipientWrites_(book, properties) {
       var stored = readTable_(book, 'Recipients').find(function (row) { return row.id === after.id; });
       if (!stored || JSON.stringify(recipientRowImage_(stored)) !== JSON.stringify(after)) fail_('WRITE_FAILED', 'ยังยืนยันข้อมูลผู้รับไม่ได้ กรุณาลองคำขอเดิมอีกครั้ง');
     }
-    if (before && (String(before.lineUserId || '').trim() !== String(after.lineUserId || '').trim() || (boolean_(before.active) && !boolean_(after.active)))) {
+    if (before && (String(before.email || '').trim().toLowerCase() !== String(after.email || '').trim().toLowerCase() || (boolean_(before.active) && !boolean_(after.active)))) {
       retireNotificationJobs_(book, 'cancelled', function (job) { return job.recipientId === after.id; });
     }
     writeObject_(auditSheet, auditSheet.getLastRow() + 1, 'AuditLog', audit);
@@ -984,14 +1242,14 @@ function recipientRowImage_(row) {
   var image = {};
   DOCDUE_SCHEMA_.Recipients.forEach(function (key) {
     var value = row[key];
-    image[key] = value instanceof Date ? value.toISOString() : value;
+    image[key] = value instanceof Date ? value.toISOString() : value === undefined || value === null ? '' : value;
   });
   return image;
 }
 
 function recipientAuditImage_(row) {
   if (!row) return null;
-  return { id: row.id, name: row.name, active: boolean_(row.active), lineUserIdConfigured: Boolean(String(row.lineUserId || '').trim()) };
+  return { id: row.id, name: row.name, active: boolean_(row.active), emailConfigured: Boolean(String(row.email || '').trim()) };
 }
 
 function digestText_(value) {
@@ -1051,6 +1309,7 @@ function recoverWrites_(book) {
     if (!isAfter) {
       var isBefore = before ? current && JSON.stringify(rowImage_(current)) === JSON.stringify(before) : !current;
       if (!isBefore) fail_('DATA_INVALID', 'ข้อมูลเปลี่ยนระหว่างการบันทึกที่ค้าง กรุณาให้ผู้ดูแลตรวจสอบ');
+      if (audit.action === 'pending:create' && !canAppendRow_(docSheet)) return;
       var index = physicalRow_(docSheet, after.id) || docSheet.getLastRow() + 1;
       writeObject_(docSheet, index, 'Documents', after);
       SpreadsheetApp.flush();
@@ -1078,7 +1337,7 @@ function readTable_(book, name) {
   var sheet = checkedTableSheet_(book, name);
   var columns = DOCDUE_SCHEMA_[name];
   var last = sheet.getLastRow();
-  if (last > 10001) fail_('DATA_LIMIT', 'แท็บ ' + name + ' มีข้อมูลเกินขอบเขตรุ่นนี้ กรุณาให้ผู้ดูแลตรวจสอบ');
+  if (last > DOCDUE_ROW_LIMIT_ + 1) fail_('DATA_LIMIT', 'แท็บ ' + name + ' มีข้อมูลเกินขอบเขตรุ่นนี้ กรุณาให้ผู้ดูแลตรวจสอบ');
   if (last < 2) return [];
   return sheet.getRange(2, 1, last - 1, columns.length).getValues().filter(function (values) { return values.some(function (value) { return value !== ''; }); }).map(function (values) {
     var row = {};
@@ -1116,6 +1375,24 @@ function uniqueIds_(rows) {
   if (new Set(ids).size !== ids.length) fail_('DATA_INVALID', 'พบรหัสข้อมูลซ้ำในฐานข้อมูล');
 }
 
+function canAppendRow_(sheet) {
+  return sheet.getLastRow() <= DOCDUE_ROW_LIMIT_;
+}
+
+function documentCapacityError_(table, pending) {
+  var error = { code: 'DATA_LIMIT', table: table, message: 'ชีต ' + table + ' เต็ม กรุณาติดต่อผู้ดูแล' };
+  if (pending) error.pending = true;
+  return { ok: false, error: error };
+}
+
+function renewalCapacity_(book) {
+  var capacity = {};
+  ['Documents', 'AuditLog'].forEach(function (name) {
+    capacity[name] = { used: book.getSheetByName(name).getLastRow() - 1, limit: DOCDUE_ROW_LIMIT_ };
+  });
+  return capacity;
+}
+
 // Run in the Apps Script editor. Not callable through google.script.run.
 function verifySetup_() {
   var auth = authorize_();
@@ -1123,5 +1400,7 @@ function verifySetup_() {
   Object.keys(DOCDUE_SCHEMA_).forEach(function (name) { readTable_(book, name); });
   var result = getBootstrap();
   if (!result.ok) fail_(result.error.code, result.error.message);
-  return { ok: true, sheets: Object.keys(DOCDUE_SCHEMA_), documentCount: result.data.records.length, branchCount: result.data.branches.length, timezone: book.getSpreadsheetTimeZone(), user: auth.email };
+  var capacity = renewalCapacity_(book);
+  console.log(JSON.stringify({ renewalCapacity: capacity }));
+  return { ok: true, renewalCapacity: capacity, sheets: Object.keys(DOCDUE_SCHEMA_), documentCount: result.data.records.length, branchCount: result.data.branches.length, timezone: book.getSpreadsheetTimeZone(), user: auth.email };
 }

@@ -226,7 +226,7 @@ dialog::backdrop { background: #0d244552; backdrop-filter: blur(3px); }
 .toggle-description { display: flex; align-items: center; gap: 10px; }
 .toggle-description strong { font-size: 11px; color: #5f8271; font-weight: 500; }
 .toggle-description p { color: #95aa9f; font-size: 9px; margin-top: 2px; }
-.line-mark { width: 31px; height: 31px; border-radius: 9px; background: #e3f2e8; color: #579d72; display: grid; place-items: center; font-size: 16px; font-weight: 700; }
+.email-mark { width: 31px; height: 31px; border-radius: 9px; background: #e3f2e8; color: #579d72; display: grid; place-items: center; font-size: 16px; font-weight: 700; }
 .switch { width: 36px; height: 21px; border: 0; border-radius: 20px; background: #d4dde7; padding: 3px; display: flex; align-items: center; flex-shrink: 0; }
 .switch span { height: 15px; width: 15px; background: #fff; border-radius: 50%; box-shadow: 0 1px 3px #20344d20; }
 .switch.on { background: #70a48a; justify-content: flex-end; }
@@ -385,6 +385,10 @@ legend small { font-size: 9px; margin-left: 6px; color: #a8b3c2; }
   main { padding-left: 13px; padding-right: 13px; }h1 { font-size: 22px; }.stats-grid { gap: 8px; }.stat-card { padding: 12px 10px; }.stat-top { font-size: 9px; }.stat-icon { width: 25px; height: 25px; }.stat-value { font-size: 30px; }.stat-caption { font-size: 7px; }.recipient-options { grid-template-columns: 1fr; }.form-grid { grid-template-columns: 1fr; gap: 0; }.dialog-body, .dialog-header, .dialog-footer { padding-left: 16px; padding-right: 16px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; } }
+.archive-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.archive-controls[role="group"] .button[aria-pressed="true"] { border-color: currentColor; }
+.archive-controls.records-filters { margin-bottom: 0; }
+.archive-message { padding: 16px 20px; margin: 0; overflow-wrap: anywhere; }
 </style><script>globalThis.DOCDUE_MODE = "live";</script><script type="importmap">{"imports":{"react":"https://esm.sh/react@19.2.0","react-dom/client":"https://esm.sh/react-dom@19.2.0/client?external=react","lucide-react":"https://esm.sh/lucide-react@0.468.0?external=react"}}</script></head><body><div id="root"></div><script type="module">function _extends() { return _extends = Object.assign ? Object.assign.bind() : function (n) { for (var e = 1; e < arguments.length; e++) { var t = arguments[e]; for (var r in t) ({}).hasOwnProperty.call(t, r) && (n[r] = t[r]); } return n; }, _extends.apply(null, arguments); }
 const DEMO_TODAY = '2027-05-06';
 const BRANCHES = ['นวนคร', 'สุวรรณภูมิ', 'ชลบุรี'];
@@ -407,8 +411,7 @@ const STATUS = {
 };
 function formatDate(value) {
   if (!value) return '—';
-  const [year, month, day] = value.split('-');
-  return `${day}/${month}/${year}`;
+  return `${value.slice(-2)}/${value.slice(-5, -3)}/${value.slice(0, -6)}`;
 }
 function daysLeft(endDate, today = DEMO_TODAY) {
   return Math.round((Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000);
@@ -443,18 +446,23 @@ function filterRecords(records, {
   const query = search.trim().toLocaleLowerCase('th');
   return records.filter(record => (!branch || record.branch === branch) && (!status || getStatus(record, today) === status) && (!query || `${record.companyName || ''} ${record.documentNumber || ''} ${record.name} ${record.detail}`.toLocaleLowerCase('th').includes(query)) && (!from || record.endDate >= from) && (!to || record.endDate <= to)).sort((a, b) => (sort === 'asc' ? 1 : -1) * a.endDate.localeCompare(b.endDate));
 }
+function isReminderDay(day) {
+  return Number.isSafeInteger(day) && day >= 0;
+}
 function validateRecord(record) {
   if (!record.name.trim() || !record.detail.trim() || !BRANCHES.includes(record.branch)) return 'กรุณากรอกชื่อรายการ รายละเอียด และสาขาให้ครบ';
   for (const value of [record.startDate, record.endDate]) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(Date.parse(`${value}T00:00:00Z`)) || new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) !== value) return 'กรุณาระบุวันที่ให้ถูกต้อง';
   }
   if (record.endDate < record.startDate) return 'วันสิ้นสุดต้องไม่น้อยกว่าวันเริ่มต้น';
-  if (record.notify && (!record.reminderDays.length || record.reminderDays.some(day => !Number.isInteger(day) || day < 0))) return 'กรุณาเลือกรอบแจ้งเตือนอย่างน้อย 1 รอบ เป็นจำนวนเต็มตั้งแต่ 0 ขึ้นไป';
+  if (!Array.isArray(record.reminderDays) || record.reminderDays.length > 100 || record.reminderDays.some(day => !isReminderDay(day))) return 'รอบแจ้งเตือนต้องเป็นจำนวนเต็มตั้งแต่ 0 ถึง 9007199254740991 และเลือกได้สูงสุด 100 รอบ';
+  if (record.notify && !record.reminderDays.length) return 'กรุณาเลือกรอบแจ้งเตือนอย่างน้อย 1 รอบ';
   if (record.notify && !record.recipientIds.length) return 'กรุณาเลือกผู้รับแจ้งเตือนอย่างน้อย 1 คน';
   return '';
 }
 const IS_LIVE = globalThis.DOCDUE_MODE === 'live';
 const WRITE_ERRORS = {
+  DATA_LIMIT: 'พื้นที่บันทึกข้อมูลเต็ม กรุณาติดต่อผู้ดูแล',
   CONFLICT: 'ข้อมูลรายการเปลี่ยนไปแล้ว กรุณาโหลดข้อมูลล่าสุดก่อนแก้ไข',
   NOT_FOUND: 'ไม่พบรายการนี้แล้ว กรุณาโหลดข้อมูลล่าสุด',
   VALIDATION_FAILED: 'ข้อมูลไม่ผ่านการตรวจสอบ กรุณาตรวจสอบช่องที่กรอก',
@@ -462,15 +470,16 @@ const WRITE_ERRORS = {
   BUSY: 'ระบบกำลังบันทึกข้อมูลอื่น กรุณาลองอีกครั้ง',
   WRITE_FAILED: 'บันทึกข้อมูลไม่สำเร็จ กรุณาลองอีกครั้ง',
   ACCESS_DENIED: 'บัญชีนี้ไม่มีสิทธิ์บันทึกข้อมูล',
-  LINE_CONFIG_REQUIRED: 'ผู้ดูแลยังไม่ได้ตั้งค่า LINE channel access token',
+  MAIL_CONFIG_REQUIRED: 'บัญชีเจ้าของชีตยังไม่ได้อนุญาตสิทธิ์ส่งอีเมล',
+  MAIL_QUOTA_EXCEEDED: 'โควตาการส่งอีเมลของบัญชีเจ้าของชีตหมดสำหรับวันนี้',
+  MAIL_TEST_QUEUE_UNAVAILABLE: 'คิวทดสอบยังไม่พร้อม กรุณาให้เจ้าของชีตตรวจ Trigger',
+  MAIL_TEST_ALREADY_QUEUED: 'ผู้รับนี้มีคำขอทดสอบรอส่งอยู่',
+  MAIL_TEST_OWNER_REVIEW: 'ให้เจ้าของชีตตรวจผลคำขอก่อนหน้าก่อนส่งทดสอบอีกครั้ง',
+  MAIL_TEST_REJECTED: 'ระบบหยุดคำขอก่อนส่งอีเมล กรุณาให้เจ้าของชีตตรวจคิว',
   RECIPIENT_UNAVAILABLE: 'ผู้รับนี้ไม่มีอยู่หรือปิดใช้งานแล้ว',
   RECIPIENT_CHANGED: 'ข้อมูลผู้รับเปลี่ยนแล้ว กรุณาโหลดหน้าใหม่และเลือกผู้รับอีกครั้ง',
-  LINE_REQUEST_REJECTED: 'LINE ปฏิเสธคำขอ ตรวจสอบ LINE user ID และสถานะเพื่อนกับ OA',
-  LINE_AUTH_FAILED: 'LINE ปฏิเสธ channel access token กรุณาให้ผู้ดูแลตรวจการตั้งค่า',
-  LINE_PERMISSION_DENIED: 'ช่องทาง LINE ไม่มีสิทธิ์ส่งถึงผู้รับนี้',
-  LINE_QUOTA_EXCEEDED: 'โควตา LINE ไม่พอหรือถึงขีดจำกัด กรุณาตรวจสอบก่อนลองอีกครั้ง',
-  LINE_RESULT_UNKNOWN: 'ยังยืนยันผลส่งทดสอบไม่ได้ กรุณาตรวจแชต LINE ก่อนส่งใหม่',
-  LINE_SEND_FAILED: 'ส่งข้อความทดสอบไม่สำเร็จ กรุณาให้ผู้ดูแลตรวจการตั้งค่า LINE'
+  MAIL_RESULT_UNKNOWN: 'ยังยืนยันผลส่งอีเมลทดสอบไม่ได้ กรุณาตรวจกล่องจดหมายก่อนส่งใหม่',
+  MAIL_SEND_FAILED: 'ส่งอีเมลทดสอบไม่สำเร็จ กรุณาให้เจ้าของชีตตรวจการตั้งค่า'
 };
 function callServer(method, payload, {
   run = globalThis.google?.script?.run,
@@ -505,10 +514,12 @@ function callServer(method, payload, {
 function readWriteResponse(response) {
   if (!response?.ok) {
     const code = response?.error?.code || 'WRITE_FAILED';
-    const error = new Error(WRITE_ERRORS[code] || WRITE_ERRORS.WRITE_FAILED);
+    const table = response?.error?.table;
+    const capacityError = code === 'DATA_LIMIT' && (table === 'Documents' || table === 'AuditLog');
+    const error = new Error(capacityError ? `ชีต ${table} เต็ม กรุณาติดต่อผู้ดูแล` : WRITE_ERRORS[code] || WRITE_ERRORS.WRITE_FAILED);
     error.code = code;
     const definitelyUncommitted = new Set(['CONFLICT', 'NOT_FOUND', 'VALIDATION_FAILED', 'REQUEST_REUSED', 'ACCESS_DENIED', 'CONFIG_REQUIRED', 'DEPLOYMENT_INVALID', 'DATA_LIMIT']);
-    if (!definitelyUncommitted.has(code)) error.uncertain = true;
+    if (!definitelyUncommitted.has(code) || capacityError && response.error.pending === true) error.uncertain = true;
     throw error;
   }
   const data = response.data;
@@ -553,6 +564,26 @@ async function renewDocument({
     record
   }, options));
 }
+async function listArchivedDocuments({
+  search,
+  offset
+}, options = {}) {
+  const failureMessage = 'โหลดรายการที่ปิดแล้วไม่สำเร็จ กรุณาลองใหม่';
+  const response = await callServer('listArchivedDocuments', {
+    search,
+    offset
+  }, options).catch(() => {
+    throw new Error(failureMessage);
+  });
+  if (!response?.ok) {
+    const code = response?.error?.code;
+    throw new Error(code === 'ACCESS_DENIED' ? 'บัญชีนี้ไม่มีสิทธิ์เข้าถึงรายการที่ปิดแล้ว' : failureMessage);
+  }
+  const data = response.data;
+  const validOffset = data?.nextOffset === null || Number.isSafeInteger(data?.nextOffset) && data.nextOffset === offset + 50;
+  if (!validOffset || !Array.isArray(data?.records) || data.records.length > 50 || data.records.some(record => !record || ['id', 'name', 'detail', 'branch'].some(key => typeof record[key] !== 'string' || !record[key]) || typeof record.endDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(record.endDate))) throw new Error(failureMessage);
+  return data;
+}
 async function getDocumentHistory({
   id
 }, {
@@ -584,11 +615,12 @@ async function getDocumentHistory({
 async function saveRecipient(request, options = {}) {
   return readWriteResponse(await callServer('saveRecipient', request, options));
 }
-async function sendLineTest({
+async function sendEmailTest({
   requestId,
   recipientId,
   recipientVersion,
-  acknowledgeUncertainRequestId
+  acknowledgeUncertainRequestId,
+  statusOnly
 }, options = {}) {
   const request = {
     requestId,
@@ -596,20 +628,23 @@ async function sendLineTest({
     recipientVersion,
     ...(acknowledgeUncertainRequestId ? {
       acknowledgeUncertainRequestId
+    } : {}),
+    ...(statusOnly ? {
+      statusOnly: true
     } : {})
   };
-  const response = await callServer('sendLineTest', request, options);
+  const response = await callServer('sendEmailTest', request, options);
   if (!response?.ok) {
-    const code = response?.error?.code || 'LINE_SEND_FAILED';
-    const error = new Error(WRITE_ERRORS[code] || WRITE_ERRORS.LINE_SEND_FAILED);
+    const code = response?.error?.code || 'MAIL_SEND_FAILED';
+    const error = new Error(WRITE_ERRORS[code] || WRITE_ERRORS.MAIL_SEND_FAILED);
     error.code = code;
     if (/^[0-9a-f-]{36}$/i.test(response?.error?.pendingRequestId || '')) error.pendingRequestId = response.error.pendingRequestId;
-    const definitelyRejected = new Set(['VALIDATION_FAILED', 'ACCESS_DENIED', 'CONFIG_REQUIRED', 'DEPLOYMENT_INVALID', 'LINE_CONFIG_REQUIRED', 'RECIPIENT_UNAVAILABLE', 'RECIPIENT_CHANGED', 'LINE_REQUEST_REJECTED', 'LINE_AUTH_FAILED', 'LINE_PERMISSION_DENIED', 'LINE_QUOTA_EXCEEDED']);
+    const definitelyRejected = new Set(['VALIDATION_FAILED', 'ACCESS_DENIED', 'CONFIG_REQUIRED', 'DEPLOYMENT_INVALID', 'MAIL_CONFIG_REQUIRED', 'MAIL_QUOTA_EXCEEDED', 'RECIPIENT_UNAVAILABLE', 'RECIPIENT_CHANGED', 'MAIL_TEST_QUEUE_UNAVAILABLE', 'MAIL_TEST_ALREADY_QUEUED', 'MAIL_TEST_OWNER_REVIEW', 'MAIL_TEST_REJECTED', 'NOT_FOUND']);
     if (!definitelyRejected.has(code)) error.uncertain = true;
     throw error;
   }
-  if (response.data?.accepted !== true) {
-    const error = new Error('ข้อมูลยืนยันผลส่งทดสอบไม่ครบ กรุณาตรวจแชต LINE ก่อนส่งใหม่');
+  if (response.data?.accepted !== true && !(response.data?.queued === true && /^[0-9a-f-]{36}$/i.test(response.data.requestId || ''))) {
+    const error = new Error('ข้อมูลยืนยันผลส่งอีเมลทดสอบไม่ครบ กรุณาตรวจกล่องจดหมายก่อนส่งใหม่');
     error.code = 'MALFORMED_RESPONSE';
     error.uncertain = true;
     throw error;
@@ -647,10 +682,9 @@ async function loadBootstrap({
     throw new Error(messages[response?.error?.code] || 'อ่านข้อมูล Google Sheets ไม่สำเร็จ กรุณาลองใหม่หรือติดต่อผู้ดูแล');
   }
   const data = response.data;
-  if (data?.mode !== 'live' || !Array.isArray(data.records) || !Array.isArray(data.branches) || !Array.isArray(data.recipients) || typeof data.user?.email !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(data.today) || typeof data.readOnly !== 'boolean') throw new Error('ข้อมูลตอบกลับไม่ครบถ้วน กรุณาติดต่อผู้ดูแล');
+  if (data?.mode !== 'live' || !Array.isArray(data.records) || !Array.isArray(data.branches) || !Array.isArray(data.recipients) || typeof data.user?.email !== 'string' || typeof data.isOwner !== 'boolean' || !/^\d{4}-\d{2}-\d{2}$/.test(data.today) || typeof data.readOnly !== 'boolean') throw new Error('ข้อมูลตอบกลับไม่ครบถ้วน กรุณาติดต่อผู้ดูแล');
   return data;
 }
-import { KeyRound, UserRound } from 'lucide-react';
 function RecipientIcon({
   icon: Component,
   ...props
@@ -668,8 +702,8 @@ function RecipientForm({
 }) {
   const [name, setName] = useState(recipient?.name || '');
   const [active, setActive] = useState(recipient?.active ?? true);
-  const [lineUserId, setLineUserId] = useState('');
-  const [clearLineUserId, setClearLineUserId] = useState(false);
+  const [email, setEmail] = useState('');
+  const [clearEmail, setClearEmail] = useState(false);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [uncertain, setUncertain] = useState(false);
@@ -677,7 +711,7 @@ function RecipientForm({
   async function submit(event) {
     event.preventDefault();
     if (saving) return;
-    const action = clearLineUserId ? 'clear' : lineUserId.trim() ? 'set' : 'keep';
+    const action = clearEmail ? 'clear' : email.trim() ? 'set' : 'keep';
     if (!requestRef.current) requestRef.current = {
       requestId: crypto.randomUUID(),
       ...(recipient ? {
@@ -686,9 +720,9 @@ function RecipientForm({
       } : {}),
       name,
       active,
-      lineUserIdAction: action,
+      emailAction: action,
       ...(action === 'set' ? {
-        lineUserId: lineUserId.trim()
+        email: email.trim()
       } : {})
     };
     setSaving(true);
@@ -709,7 +743,7 @@ function RecipientForm({
     onSubmit: submit
   }, React.createElement("div", {
     className: "recipient-editor-heading"
-  }, React.createElement("div", null, React.createElement("strong", null, recipient ? 'แก้ไขผู้รับ' : 'เพิ่มผู้รับ'), React.createElement("p", null, "\u0E43\u0E0A\u0E49 LINE user ID \u0E08\u0E32\u0E01 provider \u0E40\u0E14\u0E35\u0E22\u0E27\u0E01\u0E31\u0E1A Messaging API")), React.createElement("button", {
+  }, React.createElement("div", null, React.createElement("strong", null, recipient ? 'แก้ไขผู้รับ' : 'เพิ่มผู้รับ'), React.createElement("p", null, "\u0E01\u0E33\u0E2B\u0E19\u0E14\u0E2D\u0E35\u0E40\u0E21\u0E25\u0E2A\u0E33\u0E2B\u0E23\u0E31\u0E1A\u0E23\u0E31\u0E1A\u0E01\u0E32\u0E23\u0E41\u0E08\u0E49\u0E07\u0E40\u0E15\u0E37\u0E2D\u0E19\u0E02\u0E2D\u0E07\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E40\u0E2D\u0E01\u0E2A\u0E32\u0E23")), React.createElement("button", {
     type: "button",
     className: "icon-button",
     "aria-label": "\u0E22\u0E01\u0E40\u0E25\u0E34\u0E01\u0E01\u0E32\u0E23\u0E41\u0E01\u0E49\u0E44\u0E02",
@@ -727,16 +761,16 @@ function RecipientForm({
     onChange: event => setName(event.target.value)
   })), React.createElement("label", {
     className: "field"
-  }, "LINE user ID", recipient?.lineUserIdConfigured && React.createElement("small", null, "\u0E40\u0E27\u0E49\u0E19\u0E27\u0E48\u0E32\u0E07\u0E40\u0E1E\u0E37\u0E48\u0E2D\u0E40\u0E01\u0E47\u0E1A\u0E04\u0E48\u0E32\u0E1B\u0E31\u0E08\u0E08\u0E38\u0E1A\u0E31\u0E19"), React.createElement("input", {
-    autoComplete: "off",
+  }, "\u0E2D\u0E35\u0E40\u0E21\u0E25\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A", recipient?.emailConfigured && React.createElement("small", null, "\u0E40\u0E27\u0E49\u0E19\u0E27\u0E48\u0E32\u0E07\u0E40\u0E1E\u0E37\u0E48\u0E2D\u0E40\u0E01\u0E47\u0E1A\u0E04\u0E48\u0E32\u0E1B\u0E31\u0E08\u0E08\u0E38\u0E1A\u0E31\u0E19"), React.createElement("input", {
+    type: "email",
+    autoComplete: "email",
     spellCheck: "false",
-    maxLength: 33,
-    pattern: "U[0-9a-f]{32}",
-    required: active && (!recipient || !recipient.lineUserIdConfigured),
-    placeholder: "U \u0E15\u0E32\u0E21\u0E14\u0E49\u0E27\u0E22\u0E40\u0E25\u0E02\u0E10\u0E32\u0E19\u0E2A\u0E34\u0E1A\u0E2B\u0E01 32 \u0E15\u0E31\u0E27",
-    value: lineUserId,
-    disabled: saving || uncertain || clearLineUserId,
-    onChange: event => setLineUserId(event.target.value.trim())
+    maxLength: 254,
+    required: active && (!recipient || !recipient.emailConfigured),
+    placeholder: "name@example.com",
+    value: email,
+    disabled: saving || uncertain || clearEmail,
+    onChange: event => setEmail(event.target.value.trim())
   })), React.createElement("label", {
     className: "recipient-active"
   }, React.createElement("input", {
@@ -744,14 +778,14 @@ function RecipientForm({
     checked: active,
     disabled: saving || uncertain,
     onChange: event => setActive(event.target.checked)
-  }), "\u0E40\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A"), recipient?.lineUserIdConfigured && React.createElement("label", {
+  }), "\u0E40\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A"), recipient?.emailConfigured && React.createElement("label", {
     className: "recipient-active"
   }, React.createElement("input", {
     type: "checkbox",
-    checked: clearLineUserId,
-    disabled: saving || uncertain,
-    onChange: event => setClearLineUserId(event.target.checked)
-  }), "\u0E25\u0E1A\u0E23\u0E2B\u0E31\u0E2A LINE \u0E17\u0E35\u0E48\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E44\u0E27\u0E49"), error && React.createElement("div", {
+    checked: clearEmail,
+    disabled: active || saving || uncertain,
+    onChange: event => setClearEmail(event.target.checked)
+  }), "\u0E25\u0E1A\u0E2D\u0E35\u0E40\u0E21\u0E25\u0E17\u0E35\u0E48\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E44\u0E27\u0E49 ", React.createElement("small", null, "\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A\u0E01\u0E48\u0E2D\u0E19\u0E08\u0E36\u0E07\u0E25\u0E1A\u0E44\u0E14\u0E49")), error && React.createElement("div", {
     role: "alert",
     className: "form-error"
   }, React.createElement(RecipientIcon, {
@@ -772,7 +806,7 @@ function RecipientForm({
 function RecipientsDialog({
   open = false,
   recipients = [],
-  lineEnabled = false,
+  isOwner = false,
   onClose,
   onSaved
 }) {
@@ -784,6 +818,7 @@ function RecipientsDialog({
   const [uncertainRequest, setUncertainRequest] = useState(null);
   const testRequest = useRef(null);
   const acknowledgedUncertain = useRef(null);
+  const [queuedRequests, setQueuedRequests] = useState({});
   useEffect(() => {
     const node = dialog.current;
     if (open && !node.open) node.showModal();else if (!open && node.open) node.close();
@@ -791,9 +826,9 @@ function RecipientsDialog({
       if (node.open) node.close();
     };
   }, [open]);
-  async function sendTest() {
-    if (!confirmTarget || sending) return;
-    if (!testRequest.current || testRequest.current.recipientId !== confirmTarget.id) {
+  async function sendTest(target = confirmTarget, statusOnly = false) {
+    if (!target || sending) return;
+    if (!statusOnly && (!testRequest.current || testRequest.current.recipientId !== confirmTarget.id)) {
       const acknowledgement = acknowledgedUncertain.current?.recipientId === confirmTarget.id ? acknowledgedUncertain.current.requestId : '';
       testRequest.current = {
         requestId: crypto.randomUUID(),
@@ -806,25 +841,42 @@ function RecipientsDialog({
     }
     setSending(true);
     setTestNotice(null);
+    const request = statusOnly ? queuedRequests[target.id] : testRequest.current;
     try {
-      await sendLineTest(testRequest.current);
+      const result = await sendEmailTest({
+        ...request,
+        statusOnly
+      });
+      setQueuedRequests(current => ({
+        ...current,
+        [target.id]: result.queued ? {
+          ...request,
+          requestId: result.requestId
+        } : null
+      }));
       setTestNotice({
-        id: confirmTarget.id,
-        accepted: true,
-        message: 'LINE รับคำขอทดสอบแล้ว ยังไม่ยืนยันว่าข้อความแสดงบนอุปกรณ์ผู้รับ'
+        id: target.id,
+        accepted: !result.queued,
+        waiting: result.queued,
+        message: result.queued ? 'รอส่งจากบัญชีเจ้าของชีต ตรวจสถานะได้หลัง Trigger ทำงาน' : 'ระบบรับคำขอส่งอีเมลทดสอบแล้ว โปรดตรวจกล่องจดหมายของผู้รับ'
       });
       testRequest.current = null;
       acknowledgedUncertain.current = null;
     } catch (cause) {
       setTestNotice({
-        id: confirmTarget.id,
+        id: target.id,
         accepted: false,
         message: cause.message
       });
+      if (statusOnly && cause.uncertain && cause.code !== 'MAIL_RESULT_UNKNOWN') return;
+      setQueuedRequests(current => ({
+        ...current,
+        [target.id]: null
+      }));
       if (cause.uncertain) {
-        const pendingRequestId = cause.pendingRequestId || testRequest.current?.requestId;
+        const pendingRequestId = cause.pendingRequestId || request?.requestId;
         setUncertainRequest(pendingRequestId ? {
-          recipientId: confirmTarget.id,
+          recipientId: target.id,
           requestId: pendingRequestId
         } : null);
         testRequest.current = null;
@@ -854,11 +906,11 @@ function RecipientsDialog({
     className: "dialog-header"
   }, React.createElement("div", null, React.createElement("span", {
     className: "eyebrow"
-  }, "LINE RECIPIENTS"), React.createElement("h2", {
+  }, "EMAIL RECIPIENTS"), React.createElement("h2", {
     id: "recipient-dialog-title"
-  }, "\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A\u0E41\u0E25\u0E30\u0E01\u0E32\u0E23\u0E17\u0E14\u0E2A\u0E2D\u0E1A LINE"), React.createElement("p", null, "\u0E23\u0E2B\u0E31\u0E2A\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A\u0E41\u0E25\u0E30 Token \u0E08\u0E30\u0E44\u0E21\u0E48\u0E41\u0E2A\u0E14\u0E07\u0E01\u0E25\u0E31\u0E1A\u0E43\u0E19\u0E2B\u0E19\u0E49\u0E32\u0E08\u0E2D")), React.createElement("button", {
+  }, "\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A\u0E41\u0E25\u0E30\u0E01\u0E32\u0E23\u0E17\u0E14\u0E2A\u0E2D\u0E1A\u0E2D\u0E35\u0E40\u0E21\u0E25"), React.createElement("p", null, "\u0E2D\u0E35\u0E40\u0E21\u0E25\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A\u0E08\u0E30\u0E44\u0E21\u0E48\u0E41\u0E2A\u0E14\u0E07\u0E01\u0E25\u0E31\u0E1A\u0E43\u0E19\u0E2B\u0E19\u0E49\u0E32\u0E08\u0E2D")), React.createElement("button", {
     className: "icon-button",
-    "aria-label": "\u0E1B\u0E34\u0E14\u0E2B\u0E19\u0E49\u0E32\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A LINE",
+    "aria-label": "\u0E1B\u0E34\u0E14\u0E2B\u0E19\u0E49\u0E32\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A\u0E2D\u0E35\u0E40\u0E21\u0E25",
     disabled: sending,
     onClick: onClose
   }, React.createElement(RecipientIcon, {
@@ -866,15 +918,15 @@ function RecipientsDialog({
   }))), React.createElement("div", {
     className: "dialog-body"
   }, React.createElement("div", {
-    className: `notice ${lineEnabled ? '' : 'warning'}`
+    className: "notice"
   }, React.createElement(RecipientIcon, {
-    icon: lineEnabled ? Check : KeyRound
-  }), React.createElement("div", null, React.createElement("strong", null, lineEnabled ? 'พบการตั้งค่า Token ฝั่งเซิร์ฟเวอร์' : 'ยังไม่ได้ตั้งค่า LINE channel access token'), React.createElement("p", null, lineEnabled ? 'ยังต้องกดส่งทดสอบและตรวจแชตของผู้รับ' : 'เจ้าของระบบตั้งค่า LINE_CHANNEL_ACCESS_TOKEN ที่ Apps Script → Project Settings → Script Properties'))), uncertainRequest && React.createElement("div", {
+    icon: Mail
+  }), React.createElement("div", null, React.createElement("strong", null, "\u0E2A\u0E48\u0E07\u0E2D\u0E35\u0E40\u0E21\u0E25\u0E08\u0E32\u0E01\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E40\u0E08\u0E49\u0E32\u0E02\u0E2D\u0E07\u0E0A\u0E35\u0E15\u0E40\u0E2A\u0E21\u0E2D"), React.createElement("p", null, "\u0E17\u0E31\u0E49\u0E07\u0E40\u0E08\u0E49\u0E32\u0E02\u0E2D\u0E07\u0E41\u0E25\u0E30 Editor \u0E08\u0E31\u0E14\u0E01\u0E32\u0E23\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A\u0E41\u0E25\u0E30\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E44\u0E14\u0E49 \u0E2A\u0E48\u0E27\u0E19\u0E01\u0E32\u0E23\u0E2A\u0E48\u0E07\u0E15\u0E32\u0E21\u0E01\u0E33\u0E2B\u0E19\u0E14\u0E08\u0E30\u0E17\u0E33\u0E42\u0E14\u0E22 Trigger \u0E17\u0E35\u0E48\u0E40\u0E08\u0E49\u0E32\u0E02\u0E2D\u0E07\u0E0A\u0E35\u0E15\u0E15\u0E34\u0E14\u0E15\u0E31\u0E49\u0E07\u0E44\u0E27\u0E49"))), uncertainRequest && React.createElement("div", {
     className: "notice warning recipient-uncertain",
     role: "alert"
   }, React.createElement(RecipientIcon, {
     icon: TriangleAlert
-  }), React.createElement("div", null, React.createElement("strong", null, "\u0E15\u0E23\u0E27\u0E08\u0E1C\u0E25\u0E2A\u0E48\u0E07 LINE \u0E01\u0E48\u0E2D\u0E19\u0E2A\u0E48\u0E07\u0E0B\u0E49\u0E33"), React.createElement("p", null, uncertainRecipient?.name || 'ผู้รับนี้', " \u0E2D\u0E32\u0E08\u0E44\u0E14\u0E49\u0E23\u0E31\u0E1A\u0E02\u0E49\u0E2D\u0E04\u0E27\u0E32\u0E21\u0E41\u0E25\u0E49\u0E27 \u0E01\u0E23\u0E38\u0E13\u0E32\u0E15\u0E23\u0E27\u0E08\u0E41\u0E0A\u0E15\u0E02\u0E2D\u0E07\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A\u0E01\u0E48\u0E2D\u0E19"), React.createElement("button", {
+  }), React.createElement("div", null, React.createElement("strong", null, "\u0E15\u0E23\u0E27\u0E08\u0E01\u0E25\u0E48\u0E2D\u0E07\u0E08\u0E14\u0E2B\u0E21\u0E32\u0E22\u0E01\u0E48\u0E2D\u0E19\u0E2A\u0E48\u0E07\u0E0B\u0E49\u0E33"), React.createElement("p", null, uncertainRecipient?.name || 'ผู้รับนี้', " \u0E2D\u0E32\u0E08\u0E44\u0E14\u0E49\u0E23\u0E31\u0E1A\u0E2D\u0E35\u0E40\u0E21\u0E25\u0E41\u0E25\u0E49\u0E27 \u0E01\u0E23\u0E38\u0E13\u0E32\u0E15\u0E23\u0E27\u0E08\u0E01\u0E25\u0E48\u0E2D\u0E07\u0E08\u0E14\u0E2B\u0E21\u0E32\u0E22\u0E02\u0E2D\u0E07\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A\u0E01\u0E48\u0E2D\u0E19"), React.createElement("button", {
     type: "button",
     className: "button secondary small",
     disabled: sending,
@@ -884,16 +936,18 @@ function RecipientsDialog({
       setTestNotice({
         id: uncertainRequest.recipientId,
         accepted: false,
-        message: 'ยืนยันแล้วว่าตรวจแชตและไม่พบข้อความเดิม กดส่งทดสอบอีกครั้งเพื่อยืนยันการส่งใหม่'
+        message: 'ยืนยันแล้วว่าตรวจกล่องจดหมายและไม่พบอีเมลเดิม กดส่งทดสอบอีกครั้งเพื่อยืนยันการส่งใหม่'
       });
     }
-  }, "\u0E15\u0E23\u0E27\u0E08\u0E41\u0E0A\u0E15\u0E41\u0E25\u0E49\u0E27 \u0E44\u0E21\u0E48\u0E1E\u0E1A\u0E02\u0E49\u0E2D\u0E04\u0E27\u0E32\u0E21\u0E40\u0E14\u0E34\u0E21"))), React.createElement("p", {
+  }, "\u0E15\u0E23\u0E27\u0E08\u0E41\u0E25\u0E49\u0E27 \u0E44\u0E21\u0E48\u0E1E\u0E1A\u0E2D\u0E35\u0E40\u0E21\u0E25\u0E40\u0E14\u0E34\u0E21"))), React.createElement("p", {
     className: "recipient-id-help"
-  }, "LINE user ID \u0E02\u0E2D\u0E07\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E17\u0E35\u0E48\u0E1C\u0E39\u0E01\u0E01\u0E31\u0E1A channel \u0E14\u0E39\u0E44\u0E14\u0E49\u0E08\u0E32\u0E01 Basic settings \u0E43\u0E19 LINE Developers Console \u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A\u0E04\u0E19\u0E2D\u0E37\u0E48\u0E19\u0E15\u0E49\u0E2D\u0E07\u0E44\u0E14\u0E49 ID \u0E08\u0E32\u0E01 webhook \u0E2B\u0E23\u0E37\u0E2D\u0E0A\u0E48\u0E2D\u0E07\u0E17\u0E32\u0E07\u0E17\u0E35\u0E48 LINE \u0E23\u0E2D\u0E07\u0E23\u0E31\u0E1A \u0E41\u0E25\u0E30\u0E15\u0E49\u0E2D\u0E07\u0E21\u0E32\u0E08\u0E32\u0E01 provider \u0E40\u0E14\u0E35\u0E22\u0E27\u0E01\u0E31\u0E1A Messaging API"), React.createElement("div", {
+  }, "\u0E40\u0E1E\u0E34\u0E48\u0E21\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A\u0E44\u0E14\u0E49\u0E15\u0E32\u0E21\u0E15\u0E49\u0E2D\u0E07\u0E01\u0E32\u0E23 \u0E42\u0E14\u0E22\u0E41\u0E15\u0E48\u0E25\u0E30\u0E2D\u0E35\u0E40\u0E21\u0E25\u0E43\u0E0A\u0E49\u0E44\u0E14\u0E49\u0E01\u0E31\u0E1A\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A\u0E2B\u0E19\u0E36\u0E48\u0E07\u0E23\u0E32\u0E22 \u0E40\u0E1E\u0E37\u0E48\u0E2D\u0E1B\u0E49\u0E2D\u0E07\u0E01\u0E31\u0E19\u0E01\u0E32\u0E23\u0E41\u0E08\u0E49\u0E07\u0E40\u0E15\u0E37\u0E2D\u0E19\u0E0B\u0E49\u0E33 \u0E2D\u0E35\u0E40\u0E21\u0E25\u0E17\u0E14\u0E2A\u0E2D\u0E1A\u0E41\u0E25\u0E30\u0E2D\u0E35\u0E40\u0E21\u0E25\u0E15\u0E32\u0E21\u0E01\u0E33\u0E2B\u0E19\u0E14\u0E08\u0E30\u0E2D\u0E2D\u0E01\u0E08\u0E32\u0E01\u0E1A\u0E31\u0E0D\u0E0A\u0E35 Google \u0E02\u0E2D\u0E07\u0E40\u0E08\u0E49\u0E32\u0E02\u0E2D\u0E07\u0E0A\u0E35\u0E15"), !isOwner && React.createElement("p", {
+    className: "recipient-id-help"
+  }, "\u0E04\u0E33\u0E02\u0E2D\u0E2A\u0E48\u0E07\u0E17\u0E14\u0E2A\u0E2D\u0E1A\u0E08\u0E30\u0E40\u0E02\u0E49\u0E32\u0E04\u0E34\u0E27\u0E43\u0E2B\u0E49\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E40\u0E08\u0E49\u0E32\u0E02\u0E2D\u0E07\u0E0A\u0E35\u0E15\u0E2A\u0E48\u0E07 \u0E40\u0E21\u0E37\u0E48\u0E2D\u0E2A\u0E48\u0E07\u0E04\u0E33\u0E02\u0E2D\u0E41\u0E25\u0E49\u0E27 \u0E43\u0E2B\u0E49\u0E01\u0E14\u0E15\u0E23\u0E27\u0E08\u0E2A\u0E16\u0E32\u0E19\u0E30\u0E17\u0E35\u0E48\u0E23\u0E32\u0E22\u0E0A\u0E37\u0E48\u0E2D\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A"), React.createElement("div", {
     className: "recipient-list-heading"
-  }, React.createElement("div", null, React.createElement("h3", null, "\u0E23\u0E32\u0E22\u0E0A\u0E37\u0E48\u0E2D\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A"), React.createElement("small", null, "\u0E08\u0E33\u0E01\u0E31\u0E14 2 \u0E04\u0E19\u0E15\u0E32\u0E21\u0E02\u0E2D\u0E1A\u0E40\u0E02\u0E15\u0E23\u0E30\u0E1A\u0E1A")), React.createElement("button", {
+  }, React.createElement("div", null, React.createElement("h3", null, "\u0E23\u0E32\u0E22\u0E0A\u0E37\u0E48\u0E2D\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A"), React.createElement("small", null, "\u0E40\u0E25\u0E37\u0E2D\u0E01\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A\u0E44\u0E14\u0E49\u0E43\u0E19\u0E41\u0E15\u0E48\u0E25\u0E30\u0E40\u0E2D\u0E01\u0E2A\u0E32\u0E23")), React.createElement("button", {
     className: "button secondary small",
-    disabled: editing !== undefined || recipients.length >= 2,
+    disabled: editing !== undefined,
     onClick: () => {
       setTestNotice(null);
       setEditing(null);
@@ -921,9 +975,9 @@ function RecipientsDialog({
     size: 16
   })), React.createElement("div", {
     className: "recipient-settings-info"
-  }, React.createElement("strong", null, recipient.name), React.createElement("small", null, recipient.active ? 'เปิดใช้งาน' : 'ปิดใช้งาน', " \xB7 ", recipient.lineUserIdConfigured ? 'มี LINE user ID' : 'ยังไม่มี LINE user ID'), testNotice?.id === recipient.id && React.createElement("span", {
-    className: `recipient-test-notice ${testNotice.accepted ? 'success' : 'error'}`,
-    role: testNotice.accepted ? 'status' : 'alert'
+  }, React.createElement("strong", null, recipient.name), React.createElement("small", null, recipient.active ? 'เปิดใช้งาน' : 'ปิดใช้งาน', " \xB7 ", recipient.emailConfigured ? 'ตั้งค่าอีเมลแล้ว' : 'ยังไม่มีอีเมล'), testNotice?.id === recipient.id && React.createElement("span", {
+    className: `recipient-test-notice ${testNotice.accepted ? 'success' : testNotice.waiting ? '' : 'error'}`,
+    role: testNotice.accepted || testNotice.waiting ? 'status' : 'alert'
   }, testNotice.accepted && React.createElement(RecipientIcon, {
     icon: CircleCheck,
     size: 14
@@ -939,10 +993,14 @@ function RecipientsDialog({
   }, React.createElement(RecipientIcon, {
     icon: Pencil,
     size: 14
-  }), "\u0E41\u0E01\u0E49\u0E44\u0E02"), React.createElement("button", {
+  }), "\u0E41\u0E01\u0E49\u0E44\u0E02"), queuedRequests[recipient.id] ? React.createElement("button", {
     className: "button secondary small",
-    disabled: !recipient.active || !recipient.lineUserIdConfigured || !lineEnabled || sending || uncertainRequest?.recipientId === recipient.id,
-    title: !lineEnabled ? 'ต้องตั้งค่า Token ก่อน' : !recipient.lineUserIdConfigured ? 'ต้องตั้ง LINE user ID ก่อน' : uncertainRequest?.recipientId === recipient.id ? 'ตรวจแชตก่อนส่งซ้ำ' : undefined,
+    disabled: sending,
+    onClick: () => sendTest(recipient, true)
+  }, "\u0E15\u0E23\u0E27\u0E08\u0E2A\u0E16\u0E32\u0E19\u0E30") : React.createElement("button", {
+    className: "button secondary small",
+    disabled: !recipient.active || !recipient.emailConfigured || sending || uncertainRequest?.recipientId === recipient.id,
+    title: !recipient.emailConfigured ? 'ต้องตั้งค่าอีเมลก่อน' : uncertainRequest?.recipientId === recipient.id ? 'ตรวจกล่องจดหมายก่อนส่งซ้ำ' : undefined,
     onClick: () => {
       setTestNotice(null);
       testRequest.current = null;
@@ -951,9 +1009,9 @@ function RecipientsDialog({
   }, React.createElement(RecipientIcon, {
     icon: Send,
     size: 14
-  }), uncertainRequest?.recipientId === recipient.id ? 'ตรวจแชตก่อน' : 'ส่งทดสอบ')))) : React.createElement("p", {
+  }), uncertainRequest?.recipientId === recipient.id ? 'ตรวจก่อน' : 'ส่งทดสอบ')))) : React.createElement("p", {
     className: "muted recipient-empty"
-  }, "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A LINE \u0E17\u0E35\u0E48\u0E15\u0E31\u0E49\u0E07\u0E04\u0E48\u0E32\u0E44\u0E27\u0E49"))), React.createElement("div", {
+  }, "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A\u0E2D\u0E35\u0E40\u0E21\u0E25\u0E17\u0E35\u0E48\u0E15\u0E31\u0E49\u0E07\u0E04\u0E48\u0E32\u0E44\u0E27\u0E49"))), React.createElement("div", {
     className: "dialog-footer"
   }, React.createElement("button", {
     className: "button secondary",
@@ -965,12 +1023,12 @@ function RecipientsDialog({
     className: "confirm-dialog",
     role: "alertdialog",
     "aria-modal": "true",
-    "aria-labelledby": "line-test-title"
+    "aria-labelledby": "email-test-title"
   }, React.createElement("h2", {
-    id: "line-test-title"
-  }, "\u0E2A\u0E48\u0E07\u0E02\u0E49\u0E2D\u0E04\u0E27\u0E32\u0E21 LINE \u0E08\u0E23\u0E34\u0E07\u0E2B\u0E23\u0E37\u0E2D\u0E44\u0E21\u0E48"), React.createElement("p", null, "\u0E08\u0E30\u0E2A\u0E48\u0E07\u0E02\u0E49\u0E2D\u0E04\u0E27\u0E32\u0E21\u0E17\u0E14\u0E2A\u0E2D\u0E1A\u0E2B\u0E19\u0E36\u0E48\u0E07\u0E02\u0E49\u0E2D\u0E04\u0E27\u0E32\u0E21\u0E16\u0E36\u0E07 ", React.createElement("strong", null, confirmTarget.name), " \u0E04\u0E19\u0E40\u0E14\u0E35\u0E22\u0E27 \u0E42\u0E14\u0E22\u0E44\u0E21\u0E48\u0E2A\u0E23\u0E49\u0E32\u0E07\u0E07\u0E32\u0E19\u0E41\u0E08\u0E49\u0E07\u0E40\u0E15\u0E37\u0E2D\u0E19\u0E02\u0E2D\u0E07\u0E40\u0E2D\u0E01\u0E2A\u0E32\u0E23"), acknowledgedUncertain.current?.recipientId === confirmTarget.id && React.createElement("p", {
+    id: "email-test-title"
+  }, "\u0E2A\u0E48\u0E07\u0E2D\u0E35\u0E40\u0E21\u0E25\u0E17\u0E14\u0E2A\u0E2D\u0E1A\u0E08\u0E23\u0E34\u0E07\u0E2B\u0E23\u0E37\u0E2D\u0E44\u0E21\u0E48"), React.createElement("p", null, "\u0E08\u0E30\u0E2A\u0E48\u0E07\u0E2D\u0E35\u0E40\u0E21\u0E25\u0E17\u0E14\u0E2A\u0E2D\u0E1A\u0E2B\u0E19\u0E36\u0E48\u0E07\u0E09\u0E1A\u0E31\u0E1A\u0E08\u0E32\u0E01\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E40\u0E08\u0E49\u0E32\u0E02\u0E2D\u0E07\u0E0A\u0E35\u0E15\u0E16\u0E36\u0E07 ", React.createElement("strong", null, confirmTarget.name), " \u0E04\u0E19\u0E40\u0E14\u0E35\u0E22\u0E27 \u0E42\u0E14\u0E22\u0E44\u0E21\u0E48\u0E2A\u0E23\u0E49\u0E32\u0E07\u0E07\u0E32\u0E19\u0E41\u0E08\u0E49\u0E07\u0E40\u0E15\u0E37\u0E2D\u0E19\u0E02\u0E2D\u0E07\u0E40\u0E2D\u0E01\u0E2A\u0E32\u0E23"), acknowledgedUncertain.current?.recipientId === confirmTarget.id && React.createElement("p", {
     className: "muted"
-  }, "\u0E04\u0E38\u0E13\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19\u0E27\u0E48\u0E32\u0E15\u0E23\u0E27\u0E08\u0E41\u0E0A\u0E15\u0E41\u0E25\u0E49\u0E27\u0E44\u0E21\u0E48\u0E1E\u0E1A\u0E02\u0E49\u0E2D\u0E04\u0E27\u0E32\u0E21\u0E17\u0E14\u0E2A\u0E2D\u0E1A\u0E04\u0E23\u0E31\u0E49\u0E07\u0E01\u0E48\u0E2D\u0E19"), React.createElement("div", {
+  }, "\u0E04\u0E38\u0E13\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19\u0E27\u0E48\u0E32\u0E15\u0E23\u0E27\u0E08\u0E01\u0E25\u0E48\u0E2D\u0E07\u0E08\u0E14\u0E2B\u0E21\u0E32\u0E22\u0E41\u0E25\u0E49\u0E27\u0E44\u0E21\u0E48\u0E1E\u0E1A\u0E2D\u0E35\u0E40\u0E21\u0E25\u0E17\u0E14\u0E2A\u0E2D\u0E1A\u0E04\u0E23\u0E31\u0E49\u0E07\u0E01\u0E48\u0E2D\u0E19"), React.createElement("div", {
     className: "footer-actions"
   }, React.createElement("button", {
     className: "button secondary",
@@ -979,12 +1037,12 @@ function RecipientsDialog({
   }, "\u0E22\u0E01\u0E40\u0E25\u0E34\u0E01"), React.createElement("button", {
     className: "button primary",
     disabled: sending,
-    onClick: sendTest
-  }, sending ? 'กำลังส่ง…' : 'ส่งข้อความทดสอบ')))));
+    onClick: () => sendTest()
+  }, sending ? 'กำลังส่ง…' : 'ส่งอีเมลทดสอบ')))));
 }
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { LayoutDashboard, Files, Bell, Building2, Plus, ArrowUpRight, ArrowRight, ChevronDown, Search, SlidersHorizontal, CalendarDays, Clock3, ShieldCheck, TriangleAlert, CircleCheck, X, Pencil, RotateCcw, Check, Info, FlaskConical, FileText, Users, Menu, ChevronRight, CircleHelp, Inbox, Send } from 'lucide-react';
+import { LayoutDashboard, Files, Bell, Building2, Plus, ArrowUpRight, ArrowRight, ChevronDown, Search, SlidersHorizontal, CalendarDays, Clock3, ShieldCheck, TriangleAlert, CircleCheck, X, Pencil, RotateCcw, Check, Info, FlaskConical, FileText, Users, Menu, ChevronRight, CircleHelp, Inbox, Send, Mail, UserRound } from 'lucide-react';
 const DataContext = createContext(null);
 function Icon({
   icon: Component,
@@ -1030,8 +1088,7 @@ function RecordForm({
   const {
     branches: BRANCHES,
     recipients: RECIPIENTS,
-    recipientSettings = [],
-    lineEnabled
+    recipientSettings = []
   } = useContext(DataContext);
   const dialog = useRef(null);
   const errorRef = useRef(null);
@@ -1064,7 +1121,7 @@ function RecordForm({
   const [retryRequest, setRetryRequest] = useState(null);
   const [closeConfirm, setCloseConfirm] = useState(false);
   const [renewConfirm, setRenewConfirm] = useState(false);
-  const recipientOptions = [...RECIPIENTS, ...recipientSettings.filter(person => !person.active && draft.recipientIds.includes(person.id))];
+  const recipientOptions = [...RECIPIENTS, ...recipientSettings.filter(person => (!person.active || !person.emailConfigured) && draft.recipientIds.includes(person.id))];
   useEffect(() => {
     const node = dialog.current;
     node.showModal();
@@ -1088,11 +1145,12 @@ function RecordForm({
   const toggle = (key, value) => update(key, draft[key].includes(value) ? draft[key].filter(item => item !== value) : [...draft[key], value]);
   function addDay() {
     if (saving || uncertain) return;
-    if (!/^\d+$/.test(extraDay) || !Number.isSafeInteger(Number(extraDay))) {
-      setError('กรุณาระบุจำนวนวันเป็นจำนวนเต็มตั้งแต่ 0 ขึ้นไป');
+    const day = Number(extraDay);
+    if (!/^\d+$/.test(extraDay) || !isReminderDay(day)) {
+      setError('กรุณาระบุจำนวนวันเป็นจำนวนเต็มตั้งแต่ 0 ถึง 9007199254740991');
       return;
     }
-    update('reminderDays', [...new Set([...draft.reminderDays, Number(extraDay)])].sort((a, b) => b - a));
+    update('reminderDays', [...new Set([...draft.reminderDays, day])].sort((a, b) => b - a));
     setExtraDay('');
   }
   function submit(event) {
@@ -1254,12 +1312,12 @@ function RecordForm({
   }, React.createElement("div", {
     className: "toggle-description"
   }, React.createElement("span", {
-    className: "line-mark"
-  }, "L"), React.createElement("div", null, React.createElement("strong", null, "\u0E41\u0E08\u0E49\u0E07\u0E40\u0E15\u0E37\u0E2D\u0E19\u0E1C\u0E48\u0E32\u0E19 LINE"), React.createElement("p", null, IS_LIVE && RECIPIENTS.length === 0 ? 'ยังไม่มีผู้รับที่เปิดใช้งาน' : 'ส่งถึงผู้รับรายบุคคลก่อนวันสิ้นสุด'))), React.createElement("button", {
+    className: "email-mark"
+  }, "@"), React.createElement("div", null, React.createElement("strong", null, "\u0E41\u0E08\u0E49\u0E07\u0E40\u0E15\u0E37\u0E2D\u0E19\u0E17\u0E32\u0E07\u0E2D\u0E35\u0E40\u0E21\u0E25"), React.createElement("p", null, IS_LIVE && RECIPIENTS.length === 0 ? 'ยังไม่มีผู้รับที่เปิดใช้งาน' : 'ส่งถึงผู้รับรายบุคคลก่อนวันสิ้นสุด'))), React.createElement("button", {
     type: "button",
     role: "switch",
     "aria-checked": draft.notify,
-    "aria-label": "\u0E40\u0E1B\u0E34\u0E14\u0E41\u0E08\u0E49\u0E07\u0E40\u0E15\u0E37\u0E2D\u0E19 LINE",
+    "aria-label": "\u0E40\u0E1B\u0E34\u0E14\u0E41\u0E08\u0E49\u0E07\u0E40\u0E15\u0E37\u0E2D\u0E19\u0E17\u0E32\u0E07\u0E2D\u0E35\u0E40\u0E21\u0E25",
     disabled: saving || uncertain || IS_LIVE && RECIPIENTS.length === 0 && !draft.notify,
     className: `switch ${draft.notify ? 'on' : ''}`,
     onClick: () => update('notify', !draft.notify)
@@ -1306,11 +1364,11 @@ function RecordForm({
   }, React.createElement(Icon, {
     icon: Bell,
     size: 18
-  }), React.createElement("p", null, draft.reminderDays.length ? React.createElement(React.Fragment, null, "\u0E08\u0E30\u0E40\u0E15\u0E37\u0E2D\u0E19 ", draft.reminderDays.slice().sort((a, b) => b - a).map(day => day === 0 ? 'วันครบกำหนด' : `ก่อน ${day} วัน`).join(' และ '), draft.endDate && ` • สิ้นสุด ${formatDate(draft.endDate)}`) : 'เลือกรอบแจ้งเตือนอย่างน้อย 1 รอบ', React.createElement("small", null, IS_LIVE ? lineEnabled ? 'ระบบจะตรวจรอบแจ้งเตือนตามเวลาที่ตั้งไว้' : 'ต้องตั้งค่า LINE Token ก่อนระบบจะส่งข้อความได้' : 'ต้นแบบนี้ยังไม่ส่งข้อความ LINE จริง')))) : draft.notify ? React.createElement("p", {
+  }), React.createElement("p", null, draft.reminderDays.length ? React.createElement(React.Fragment, null, "\u0E08\u0E30\u0E40\u0E15\u0E37\u0E2D\u0E19 ", draft.reminderDays.slice().sort((a, b) => b - a).map(day => day === 0 ? 'วันครบกำหนด' : `ก่อน ${day} วัน`).join(' และ '), draft.endDate && ` • สิ้นสุด ${formatDate(draft.endDate)}`) : 'เลือกรอบแจ้งเตือนอย่างน้อย 1 รอบ', React.createElement("small", null, IS_LIVE ? 'ระบบจะตรวจรอบแจ้งเตือนตามเวลาที่ตั้งไว้และส่งจากบัญชีเจ้าของชีต' : 'ต้นแบบนี้ยังไม่ส่งอีเมลจริง')))) : draft.notify ? React.createElement("p", {
     className: "muted toggle-hint"
-  }, "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A LINE \u0E17\u0E35\u0E48\u0E40\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19") : React.createElement("p", {
+  }, "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A\u0E2D\u0E35\u0E40\u0E21\u0E25\u0E17\u0E35\u0E48\u0E40\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19") : React.createElement("p", {
     className: "muted toggle-hint"
-  }, "\u0E1B\u0E34\u0E14\u0E01\u0E32\u0E23\u0E2A\u0E48\u0E07 LINE \u0E2A\u0E33\u0E2B\u0E23\u0E31\u0E1A\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E19\u0E35\u0E49 \u0E2A\u0E16\u0E32\u0E19\u0E30\u0E1A\u0E19 Dashboard \u0E22\u0E31\u0E07\u0E04\u0E33\u0E19\u0E27\u0E13\u0E08\u0E32\u0E01\u0E27\u0E31\u0E19\u0E2A\u0E34\u0E49\u0E19\u0E2A\u0E38\u0E14"), (draft.notify || draft.recipientIds.length > 0) && recipientOptions.length > 0 && React.createElement(React.Fragment, null, React.createElement("fieldset", {
+  }, "\u0E1B\u0E34\u0E14\u0E01\u0E32\u0E23\u0E2A\u0E48\u0E07\u0E2D\u0E35\u0E40\u0E21\u0E25\u0E2A\u0E33\u0E2B\u0E23\u0E31\u0E1A\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E19\u0E35\u0E49 \u0E2A\u0E16\u0E32\u0E19\u0E30\u0E1A\u0E19 Dashboard \u0E22\u0E31\u0E07\u0E04\u0E33\u0E19\u0E27\u0E13\u0E08\u0E32\u0E01\u0E27\u0E31\u0E19\u0E2A\u0E34\u0E49\u0E19\u0E2A\u0E38\u0E14"), (draft.notify || draft.recipientIds.length > 0) && recipientOptions.length > 0 && React.createElement(React.Fragment, null, React.createElement("fieldset", {
     className: "recipient-fieldset"
   }, React.createElement("legend", null, "\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A\u0E41\u0E08\u0E49\u0E07\u0E40\u0E15\u0E37\u0E2D\u0E19 ", React.createElement("small", null, IS_LIVE ? 'ผู้รับที่ตั้งค่าไว้' : 'รายชื่อจำลอง')), React.createElement("div", {
     className: "recipient-options"
@@ -1318,13 +1376,13 @@ function RecordForm({
     className: `recipient-option ${draft.recipientIds.includes(person.id) ? 'selected' : ''}`,
     key: person.id
   }, React.createElement("input", {
-    disabled: saving || uncertain || person.active === false && !draft.recipientIds.includes(person.id),
+    disabled: saving || uncertain || (person.active === false || IS_LIVE && !person.emailConfigured) && !draft.recipientIds.includes(person.id),
     type: "checkbox",
     checked: draft.recipientIds.includes(person.id),
     onChange: () => toggle('recipientIds', person.id)
   }), React.createElement("span", {
     className: `avatar person-${index}`
-  }, person.name.slice(0, 1)), React.createElement("span", null, person.name, React.createElement("small", null, person.active === false ? 'ปิดใช้งาน • ยกเลิกการเลือกได้' : 'LINE ส่วนบุคคล')))))))), React.createElement("div", {
+  }, person.name.slice(0, 1)), React.createElement("span", null, person.name, React.createElement("small", null, person.active === false ? 'ปิดใช้งาน • ยกเลิกการเลือกได้' : IS_LIVE && !person.emailConfigured ? 'ต้องตั้งค่าอีเมลก่อน' : 'ผู้รับอีเมล')))))))), React.createElement("div", {
     className: "dialog-footer record-footer"
   }, error && React.createElement("div", {
     ref: errorRef,
@@ -1529,7 +1587,7 @@ function Records({
   }, React.createElement(Icon, {
     icon: Bell,
     size: 14
-  }), record.notify ? `เตือน ${record.reminderDays.map(day => day === 0 ? 'วันครบกำหนด' : `ก่อน ${day} วัน`).join(', ')}` : 'ปิดการแจ้งเตือน LINE'), React.createElement("div", {
+  }), record.notify ? `เตือน ${record.reminderDays.map(day => day === 0 ? 'วันครบกำหนด' : `ก่อน ${day} วัน`).join(', ')}` : 'ปิดการแจ้งเตือนอีเมล'), React.createElement("div", {
     className: "record-card-actions"
   }, React.createElement("button", {
     className: "text-button",
@@ -1558,10 +1616,12 @@ function Records({
   }))))))));
 }
 function App() {
+  const [displayDay, setDisplayDay] = useState(null);
   const [bootstrap, setBootstrap] = useState(null);
   const [connectionError, setConnectionError] = useState('');
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [page, setPage] = useState('dashboard');
+  const [showArchived, setShowArchived] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [records, setRecords] = useState([]);
   const [branch, setBranch] = useState('');
@@ -1605,6 +1665,32 @@ function App() {
       return () => clearTimeout(timer);
     }
   }, [toast]);
+  const serverTime = bootstrap?.serverTime;
+  const serverDay = bootstrap?.today;
+  useEffect(() => {
+    if (!IS_LIVE || !serverDay) return;
+    const dayMs = 86400000;
+    const bangkokOffset = 7 * 3600000;
+    const receivedAt = Date.now();
+    const localTimeOfDay = (receivedAt + bangkokOffset) % dayMs;
+    const initialTime = serverTime ?? Date.parse(serverDay + 'T00:00:00+07:00') + localTimeOfDay;
+    let timer;
+    function refreshDay() {
+      clearTimeout(timer);
+      const bangkokTime = initialTime + (Date.now() - receivedAt) + bangkokOffset;
+      const day = new Date(bangkokTime).toISOString().slice(0, 10);
+      setDisplayDay(day);
+      timer = setTimeout(refreshDay, dayMs - bangkokTime % dayMs);
+    }
+    refreshDay();
+    document.addEventListener('visibilitychange', refreshDay);
+    window.addEventListener('pageshow', refreshDay);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', refreshDay);
+      window.removeEventListener('pageshow', refreshDay);
+    };
+  }, [serverTime, serverDay]);
   function navigate(next) {
     setPage(next);
     setMenuOpen(false);
@@ -1614,6 +1700,7 @@ function App() {
     });
   }
   function goRecords(nextStatus = '') {
+    setShowArchived(false);
     setStatus(nextStatus);
     setSearch('');
     setFrom('');
@@ -1648,7 +1735,7 @@ function App() {
   function saveRecipientSettings(data) {
     setBootstrap(data);
     setRecords(data.records);
-    setToast('บันทึกผู้รับ LINE แล้ว');
+    setToast('บันทึกผู้รับอีเมลแล้ว');
   }
   function saveOrRenew(draft, request, renewing) {
     return renewing ? renewRecord(draft, request) : saveRecord(draft, request);
@@ -1709,8 +1796,8 @@ function App() {
     setSort('asc');
     setLoadAttempt(value => value + 1);
   }
+  const today = IS_LIVE && displayDay > serverDay ? displayDay : serverDay;
   const {
-    today,
     branches: BRANCHES = [],
     user = {},
     readOnly = true
@@ -1786,7 +1873,10 @@ function App() {
     role: "status"
   }, IS_LIVE ? 'กำลังตรวจสิทธิ์และอ่าน Google Sheets' : 'กำลังเปิดต้นแบบข้อมูลจำลอง')));
   return React.createElement(DataContext.Provider, {
-    value: bootstrap
+    value: {
+      ...bootstrap,
+      today
+    }
   }, React.createElement("div", {
     className: "app-shell"
   }, menuOpen && React.createElement("button", {
@@ -1846,7 +1936,7 @@ function App() {
     }
   }, React.createElement(Icon, {
     icon: Send
-  }), "\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A LINE")), React.createElement("div", {
+  }), "\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A\u0E2D\u0E35\u0E40\u0E21\u0E25")), React.createElement("div", {
     className: "sidebar-bottom"
   }, React.createElement("div", {
     className: "sidebar-note"
@@ -1908,7 +1998,7 @@ function App() {
     size: 17
   }), React.createElement("span", null, React.createElement("strong", null, IS_LIVE ? "เชื่อมต่อ Google Sheets" : "โหมดทดลอง"), React.createElement("span", {
     className: "demo-description"
-  }, IS_LIVE ? ` · บันทึกข้อมูลจริงได้ • ${bootstrap.lineEnabled ? 'ตั้งค่า LINE Token แล้ว' : 'LINE ยังไม่ตั้งค่า'}` : " · ข้อมูลจำลอง ยังไม่เชื่อม Google Sheets และ LINE"))), React.createElement("button", {
+  }, IS_LIVE ? ' · บันทึกข้อมูลจริงได้ • ส่งอีเมลจากบัญชีเจ้าของชีต' : ' · ข้อมูลจำลอง ยังไม่เชื่อม Google Sheets หรือส่งอีเมล'))), React.createElement("button", {
     onClick: resetDemo
   }, React.createElement(Icon, {
     icon: RotateCcw,
@@ -1927,7 +2017,19 @@ function App() {
   }, React.createElement(Icon, {
     icon: Plus,
     size: 19
-  }), "\u0E40\u0E1E\u0E34\u0E48\u0E21\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E43\u0E2B\u0E21\u0E48")), React.createElement("div", {
+  }), "\u0E40\u0E1E\u0E34\u0E48\u0E21\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E43\u0E2B\u0E21\u0E48")), page === 'records' && IS_LIVE && React.createElement("div", {
+    className: "archive-controls",
+    role: "group",
+    "aria-label": "\u0E21\u0E38\u0E21\u0E21\u0E2D\u0E07\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E40\u0E2D\u0E01\u0E2A\u0E32\u0E23"
+  }, React.createElement("button", {
+    className: "button secondary",
+    "aria-pressed": !showArchived,
+    onClick: () => setShowArchived(false)
+  }, "\u0E01\u0E33\u0E25\u0E31\u0E07\u0E15\u0E34\u0E14\u0E15\u0E32\u0E21"), React.createElement("button", {
+    className: "button secondary",
+    "aria-pressed": showArchived,
+    onClick: () => setShowArchived(true)
+  }, "\u0E1B\u0E34\u0E14\u0E41\u0E25\u0E49\u0E27")), (page === 'dashboard' || !showArchived) && React.createElement("div", {
     className: "section-toolbar"
   }, React.createElement("div", {
     className: "section-heading-inline"
@@ -2065,7 +2167,7 @@ function App() {
   }, React.createElement(Icon, {
     icon: CalendarDays,
     size: 20
-  })), React.createElement("div", null, React.createElement("strong", null, "\u0E15\u0E34\u0E14\u0E15\u0E32\u0E21\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 \u0E40\u0E15\u0E23\u0E35\u0E22\u0E21\u0E1E\u0E23\u0E49\u0E2D\u0E21\u0E01\u0E48\u0E2D\u0E19\u0E27\u0E31\u0E19\u0E2B\u0E21\u0E14\u0E2D\u0E32\u0E22\u0E38"), React.createElement("p", null, IS_LIVE ? "วันที่ปัจจุบัน" : "วันที่อ้างอิงจำลอง", " ", formatDate(today), " \xB7 \u0E40\u0E02\u0E15\u0E40\u0E27\u0E25\u0E32\u0E44\u0E17\u0E22 \xB7 \u0E23\u0E2D\u0E1A\u0E15\u0E23\u0E27\u0E08\u0E17\u0E35\u0E48\u0E2D\u0E2D\u0E01\u0E41\u0E1A\u0E1A\u0E44\u0E27\u0E49 08:00\u201309:00 \u0E19.")), React.createElement("span", {
+  })), React.createElement("div", null, React.createElement("strong", null, "\u0E15\u0E34\u0E14\u0E15\u0E32\u0E21\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 \u0E40\u0E15\u0E23\u0E35\u0E22\u0E21\u0E1E\u0E23\u0E49\u0E2D\u0E21\u0E01\u0E48\u0E2D\u0E19\u0E27\u0E31\u0E19\u0E2B\u0E21\u0E14\u0E2D\u0E32\u0E22\u0E38"), React.createElement("p", null, IS_LIVE ? "วันที่ปัจจุบัน" : "วันที่อ้างอิงจำลอง", " ", formatDate(today), " \xB7 \u0E40\u0E02\u0E15\u0E40\u0E27\u0E25\u0E32\u0E44\u0E17\u0E22 \xB7 \u0E23\u0E2D\u0E1A\u0E15\u0E23\u0E27\u0E08 ", bootstrap.notificationHour === 10 ? '10:00–11:00' : '08:00–09:00', " \u0E19.")), !IS_LIVE && React.createElement("span", {
     className: "schedule-status"
   }, React.createElement("span", null), "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E40\u0E1B\u0E34\u0E14\u0E41\u0E08\u0E49\u0E07\u0E40\u0E15\u0E37\u0E2D\u0E19\u0E08\u0E23\u0E34\u0E07")), React.createElement("section", {
     className: "panel records-panel"
@@ -2093,7 +2195,9 @@ function App() {
     onHistory: record => setHistoryTarget(record)
   }), React.createElement("div", {
     className: "table-footer"
-  }, React.createElement("span", null, "\u0E41\u0E2A\u0E14\u0E07 ", Math.min(5, counts.total), " \u0E08\u0E32\u0E01 ", counts.total, " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23"), React.createElement("span", null, IS_LIVE ? "ข้อมูล Google Sheets • วันที่" : "ข้อมูลตัวอย่าง • วันที่อ้างอิง", " ", formatDate(today))))) : React.createElement("section", {
+  }, React.createElement("span", null, "\u0E41\u0E2A\u0E14\u0E07 ", Math.min(5, counts.total), " \u0E08\u0E32\u0E01 ", counts.total, " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23"), React.createElement("span", null, IS_LIVE ? "ข้อมูล Google Sheets • วันที่" : "ข้อมูลตัวอย่าง • วันที่อ้างอิง", " ", formatDate(today))))) : showArchived ? React.createElement(ArchivedRecords, {
+    onHistory: setHistoryTarget
+  }) : React.createElement("section", {
     className: "panel records-panel full-records"
   }, React.createElement("div", {
     className: "records-filters"
@@ -2184,7 +2288,7 @@ function App() {
     className: "table-footer"
   }, React.createElement("span", null, "\u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14 ", visibleRecords.length, " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23"), React.createElement("span", null, IS_LIVE ? "ข้อมูลจาก Google Sheets" : "ข้อมูลอยู่เฉพาะหน้านี้ • โหลดใหม่เพื่อเริ่มต้นอีกครั้ง"))), React.createElement("footer", {
     className: "page-footer"
-  }, React.createElement("span", null, "DocDue ", React.createElement("span", null, "\xB7"), " \u0E14\u0E39\u0E41\u0E25\u0E07\u0E48\u0E32\u0E22 \u0E44\u0E21\u0E48\u0E1E\u0E25\u0E32\u0E14\u0E01\u0E33\u0E2B\u0E19\u0E14"), React.createElement("span", null, IS_LIVE ? "ระบบจริง" : "ต้นแบบ UI / เซสชั่น 2", " ", React.createElement("span", null, "\xB7"), " ", IS_LIVE ? bootstrap.lineEnabled ? "Google Sheets • LINE Token ตั้งค่าแล้ว" : "Google Sheets • LINE ยังไม่ตั้งค่า" : "ข้อมูลจำลอง")))), form && React.createElement(RecordForm, {
+  }, React.createElement("span", null, "DocDue ", React.createElement("span", null, "\xB7"), " \u0E14\u0E39\u0E41\u0E25\u0E07\u0E48\u0E32\u0E22 \u0E44\u0E21\u0E48\u0E1E\u0E25\u0E32\u0E14\u0E01\u0E33\u0E2B\u0E19\u0E14"), React.createElement("span", null, IS_LIVE ? "ระบบจริง" : "ต้นแบบ UI / เซสชั่น 2", " ", React.createElement("span", null, "\xB7"), " ", IS_LIVE ? "Google Sheets • อีเมลจากบัญชีเจ้าของชีต" : "ข้อมูลจำลอง")))), form && React.createElement(RecordForm, {
     key: `${form.record?.id || 'new'}-${form.renewing ? 'renew' : 'edit'}`,
     record: form.record,
     renewing: form.renewing,
@@ -2197,7 +2301,7 @@ function App() {
   }), IS_LIVE && React.createElement(RecipientsDialog, {
     open: recipientsOpen,
     recipients: bootstrap.recipientSettings || [],
-    lineEnabled: Boolean(bootstrap.lineEnabled),
+    isOwner: bootstrap.isOwner === true,
     onClose: () => setRecipientsOpen(false),
     onSaved: saveRecipientSettings
   }), closeTarget && React.createElement("div", {
@@ -2248,6 +2352,116 @@ function App() {
     onClose: () => setHelpOpen(false)
   })));
 }
+function ArchivedRecords({
+  onHistory
+}) {
+  const [searchInput, setSearchInput] = useState('');
+  const [request, setRequest] = useState({
+    search: '',
+    offset: 0
+  });
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    setResult(null);
+    setError('');
+    listArchivedDocuments(request).then(data => {
+      if (active) setResult(data);
+    }).catch(reason => {
+      if (active) setError(reason.message);
+    });
+    return () => {
+      active = false;
+    };
+  }, [request]);
+  function searchArchived(event) {
+    event.preventDefault();
+    setRequest({
+      search: searchInput.trim(),
+      offset: 0
+    });
+  }
+  function historyButton(record) {
+    return React.createElement("button", {
+      className: "text-button",
+      "aria-label": `ประวัติ ${record.name}`,
+      onClick: () => onHistory(record)
+    }, "\u0E1B\u0E23\u0E30\u0E27\u0E31\u0E15\u0E34");
+  }
+  return React.createElement("section", {
+    className: "panel records-panel full-records",
+    "aria-label": "\u0E40\u0E2D\u0E01\u0E2A\u0E32\u0E23\u0E17\u0E35\u0E48\u0E1B\u0E34\u0E14\u0E41\u0E25\u0E49\u0E27"
+  }, React.createElement("form", {
+    className: "archive-controls records-filters",
+    onSubmit: searchArchived
+  }, React.createElement("label", {
+    className: "search-box"
+  }, React.createElement(Icon, {
+    icon: Search,
+    size: 18
+  }), React.createElement("span", {
+    className: "sr-only"
+  }, "\u0E04\u0E49\u0E19\u0E2B\u0E32\u0E40\u0E2D\u0E01\u0E2A\u0E32\u0E23\u0E17\u0E35\u0E48\u0E1B\u0E34\u0E14\u0E41\u0E25\u0E49\u0E27"), React.createElement("input", {
+    maxLength: 500,
+    placeholder: "\u0E04\u0E49\u0E19\u0E2B\u0E32\u0E0A\u0E37\u0E48\u0E2D\u0E2B\u0E23\u0E37\u0E2D\u0E23\u0E32\u0E22\u0E25\u0E30\u0E40\u0E2D\u0E35\u0E22\u0E14\u2026",
+    value: searchInput,
+    onChange: event => setSearchInput(event.target.value)
+  })), React.createElement("button", {
+    className: "button secondary",
+    type: "submit"
+  }, "\u0E04\u0E49\u0E19\u0E2B\u0E32")), !result && !error && React.createElement("p", {
+    className: "archive-message",
+    role: "status"
+  }, "\u0E01\u0E33\u0E25\u0E31\u0E07\u0E42\u0E2B\u0E25\u0E14\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E17\u0E35\u0E48\u0E1B\u0E34\u0E14\u0E41\u0E25\u0E49\u0E27\u2026"), error && React.createElement("div", {
+    className: "archive-message",
+    role: "alert"
+  }, error, " ", React.createElement("button", {
+    className: "text-button",
+    onClick: () => setRequest({
+      ...request
+    })
+  }, "\u0E25\u0E2D\u0E07\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07")), result && !result.records.length && React.createElement("p", {
+    className: "archive-message"
+  }, "\u0E44\u0E21\u0E48\u0E1E\u0E1A\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E17\u0E35\u0E48\u0E1B\u0E34\u0E14\u0E41\u0E25\u0E49\u0E27"), result && result.records.length > 0 && React.createElement(React.Fragment, null, React.createElement("div", {
+    className: "table-wrap"
+  }, React.createElement("table", null, React.createElement("thead", null, React.createElement("tr", null, React.createElement("th", {
+    scope: "col"
+  }, "\u0E0A\u0E37\u0E48\u0E2D\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 / \u0E40\u0E2D\u0E01\u0E2A\u0E32\u0E23"), React.createElement("th", {
+    scope: "col"
+  }, "\u0E2A\u0E32\u0E02\u0E32"), React.createElement("th", {
+    scope: "col"
+  }, "\u0E27\u0E31\u0E19\u0E2A\u0E34\u0E49\u0E19\u0E2A\u0E38\u0E14"), React.createElement("th", {
+    scope: "col"
+  }, "\u0E1B\u0E23\u0E30\u0E27\u0E31\u0E15\u0E34"))), React.createElement("tbody", null, result.records.map(record => React.createElement("tr", {
+    key: record.id
+  }, React.createElement("td", null, React.createElement("div", {
+    className: "document-cell"
+  }, React.createElement("div", null, React.createElement("strong", null, record.name), React.createElement("small", null, record.detail)))), React.createElement("td", null, record.branch), React.createElement("td", null, formatDate(record.endDate)), React.createElement("td", null, historyButton(record))))))), React.createElement("div", {
+    className: "mobile-records"
+  }, result.records.map(record => React.createElement("article", {
+    className: "record-card",
+    key: record.id
+  }, React.createElement("h3", null, record.name), React.createElement("p", null, record.detail), React.createElement("p", null, record.branch, " \xB7 \u0E2A\u0E34\u0E49\u0E19\u0E2A\u0E38\u0E14 ", formatDate(record.endDate)), React.createElement("div", {
+    className: "record-card-actions"
+  }, historyButton(record)))))), result && (request.offset > 0 || result.nextOffset !== null) && React.createElement("div", {
+    className: "table-footer"
+  }, React.createElement("button", {
+    className: "button secondary",
+    disabled: !request.offset,
+    onClick: () => setRequest({
+      ...request,
+      offset: request.offset - 50
+    })
+  }, "\u0E01\u0E48\u0E2D\u0E19\u0E2B\u0E19\u0E49\u0E32"), React.createElement("button", {
+    className: "button secondary",
+    disabled: result.nextOffset === null,
+    onClick: () => setRequest({
+      ...request,
+      offset: result.nextOffset
+    })
+  }, "\u0E16\u0E31\u0E14\u0E44\u0E1B")));
+}
 function HistoryDialog({
   record,
   onClose
@@ -2294,7 +2508,7 @@ function HistoryDialog({
     renew: 'ต่ออายุเอกสาร'
   })[value] || value || 'กิจกรรม';
   const notificationLabel = status => ({
-    accepted: 'LINE รับคำขอแล้ว',
+    accepted: 'ส่งอีเมลแล้ว',
     superseded: 'ข้ามรอบเก่า',
     cancelled: 'ยกเลิก',
     pending: 'รอส่ง',
@@ -2400,7 +2614,7 @@ function HelpDialog({
     icon: X
   }))), React.createElement("div", {
     className: "dialog-body"
-  }, React.createElement("p", null, "\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E2D\u0E48\u0E32\u0E19\u0E41\u0E25\u0E30\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E25\u0E07 Google Sheets \u0E15\u0E32\u0E21\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E17\u0E35\u0E48\u0E44\u0E14\u0E49\u0E23\u0E31\u0E1A\u0E2D\u0E19\u0E38\u0E0D\u0E32\u0E15 \u0E43\u0E0A\u0E49\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E1B\u0E31\u0E08\u0E08\u0E38\u0E1A\u0E31\u0E19\u0E15\u0E32\u0E21\u0E40\u0E27\u0E25\u0E32\u0E44\u0E17\u0E22 \u0E01\u0E32\u0E23\u0E40\u0E1E\u0E34\u0E48\u0E21 \u0E41\u0E01\u0E49\u0E44\u0E02 \u0E41\u0E25\u0E30\u0E1B\u0E34\u0E14\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E08\u0E30\u0E2D\u0E31\u0E1B\u0E40\u0E14\u0E15\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E08\u0E23\u0E34\u0E07\u0E2B\u0E25\u0E31\u0E07\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08"), React.createElement("p", null, "\u0E01\u0E32\u0E23\u0E41\u0E08\u0E49\u0E07\u0E40\u0E15\u0E37\u0E2D\u0E19 LINE \u0E15\u0E49\u0E2D\u0E07\u0E15\u0E31\u0E49\u0E07\u0E04\u0E48\u0E32 Token \u0E40\u0E1B\u0E34\u0E14\u0E41\u0E08\u0E49\u0E07\u0E40\u0E15\u0E37\u0E2D\u0E19\u0E43\u0E19\u0E40\u0E2D\u0E01\u0E2A\u0E32\u0E23 \u0E41\u0E25\u0E30\u0E40\u0E25\u0E37\u0E2D\u0E01\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A\u0E17\u0E35\u0E48\u0E40\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19 \u0E1B\u0E38\u0E48\u0E21\u0E42\u0E2B\u0E25\u0E14\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E43\u0E2B\u0E21\u0E48\u0E08\u0E30\u0E2D\u0E48\u0E32\u0E19\u0E15\u0E32\u0E23\u0E32\u0E07\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07")), React.createElement("div", {
+  }, React.createElement("p", null, "\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E2D\u0E48\u0E32\u0E19\u0E41\u0E25\u0E30\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E25\u0E07 Google Sheets \u0E15\u0E32\u0E21\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E17\u0E35\u0E48\u0E44\u0E14\u0E49\u0E23\u0E31\u0E1A\u0E2D\u0E19\u0E38\u0E0D\u0E32\u0E15 \u0E43\u0E0A\u0E49\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E1B\u0E31\u0E08\u0E08\u0E38\u0E1A\u0E31\u0E19\u0E15\u0E32\u0E21\u0E40\u0E27\u0E25\u0E32\u0E44\u0E17\u0E22 \u0E01\u0E32\u0E23\u0E40\u0E1E\u0E34\u0E48\u0E21 \u0E41\u0E01\u0E49\u0E44\u0E02 \u0E41\u0E25\u0E30\u0E1B\u0E34\u0E14\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E08\u0E30\u0E2D\u0E31\u0E1B\u0E40\u0E14\u0E15\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E08\u0E23\u0E34\u0E07\u0E2B\u0E25\u0E31\u0E07\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08"), React.createElement("p", null, "\u0E01\u0E32\u0E23\u0E41\u0E08\u0E49\u0E07\u0E40\u0E15\u0E37\u0E2D\u0E19\u0E17\u0E32\u0E07\u0E2D\u0E35\u0E40\u0E21\u0E25\u0E15\u0E49\u0E2D\u0E07\u0E40\u0E1B\u0E34\u0E14\u0E41\u0E08\u0E49\u0E07\u0E40\u0E15\u0E37\u0E2D\u0E19\u0E43\u0E19\u0E40\u0E2D\u0E01\u0E2A\u0E32\u0E23\u0E41\u0E25\u0E30\u0E40\u0E25\u0E37\u0E2D\u0E01\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A\u0E17\u0E35\u0E48\u0E40\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19 \u0E01\u0E32\u0E23\u0E2A\u0E48\u0E07\u0E15\u0E32\u0E21\u0E01\u0E33\u0E2B\u0E19\u0E14\u0E08\u0E30\u0E2D\u0E2D\u0E01\u0E08\u0E32\u0E01\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E40\u0E08\u0E49\u0E32\u0E02\u0E2D\u0E07\u0E0A\u0E35\u0E15\u0E40\u0E2A\u0E21\u0E2D \u0E1B\u0E38\u0E48\u0E21\u0E42\u0E2B\u0E25\u0E14\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E43\u0E2B\u0E21\u0E48\u0E08\u0E30\u0E2D\u0E48\u0E32\u0E19\u0E15\u0E32\u0E23\u0E32\u0E07\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07")), React.createElement("div", {
     className: "dialog-footer"
   }, React.createElement("button", {
     className: "button primary",
@@ -2436,11 +2650,11 @@ function HelpDialog({
     className: "help-feature"
   }, React.createElement(Icon, {
     icon: Users
-  }), React.createElement("div", null, React.createElement("strong", null, "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E23\u0E30\u0E1A\u0E1A\u0E08\u0E23\u0E34\u0E07"), React.createElement("p", null, "\u0E0A\u0E37\u0E48\u0E2D\u0E1C\u0E39\u0E49\u0E14\u0E39\u0E41\u0E25\u0E40\u0E1B\u0E47\u0E19\u0E0A\u0E37\u0E48\u0E2D\u0E08\u0E33\u0E25\u0E2D\u0E07 \u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E25\u0E07\u0E0A\u0E37\u0E48\u0E2D\u0E40\u0E02\u0E49\u0E32\u0E43\u0E0A\u0E49 \u0E40\u0E0A\u0E37\u0E48\u0E2D\u0E21 Google Sheets \u0E2B\u0E23\u0E37\u0E2D\u0E2A\u0E48\u0E07 LINE"))), React.createElement("div", {
+  }), React.createElement("div", null, React.createElement("strong", null, "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E23\u0E30\u0E1A\u0E1A\u0E08\u0E23\u0E34\u0E07"), React.createElement("p", null, "\u0E0A\u0E37\u0E48\u0E2D\u0E1C\u0E39\u0E49\u0E14\u0E39\u0E41\u0E25\u0E40\u0E1B\u0E47\u0E19\u0E0A\u0E37\u0E48\u0E2D\u0E08\u0E33\u0E25\u0E2D\u0E07 \u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E25\u0E07\u0E0A\u0E37\u0E48\u0E2D\u0E40\u0E02\u0E49\u0E32\u0E43\u0E0A\u0E49 \u0E40\u0E0A\u0E37\u0E48\u0E2D\u0E21 Google Sheets \u0E2B\u0E23\u0E37\u0E2D\u0E2A\u0E48\u0E07\u0E2D\u0E35\u0E40\u0E21\u0E25"))), React.createElement("div", {
     className: "help-feature"
   }, React.createElement(Icon, {
     icon: Info
-  }), React.createElement("div", null, React.createElement("strong", null, "\u0E02\u0E31\u0E49\u0E19\u0E15\u0E2D\u0E19\u0E16\u0E31\u0E14\u0E44\u0E1B"), React.createElement("p", null, "\u0E40\u0E0A\u0E37\u0E48\u0E2D\u0E21\u0E23\u0E30\u0E1A\u0E1A\u0E41\u0E25\u0E30\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C\u0E43\u0E19\u0E40\u0E0B\u0E2A\u0E0A\u0E31\u0E48\u0E19 3 \u0E08\u0E31\u0E14\u0E01\u0E32\u0E23\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E08\u0E23\u0E34\u0E07\u0E43\u0E19\u0E40\u0E0B\u0E2A\u0E0A\u0E31\u0E48\u0E19 4 \u0E15\u0E48\u0E2D\u0E2D\u0E32\u0E22\u0E38\u0E43\u0E19\u0E40\u0E0B\u0E2A\u0E0A\u0E31\u0E48\u0E19 5 \u0E41\u0E25\u0E30 LINE \u0E43\u0E19\u0E40\u0E0B\u0E2A\u0E0A\u0E31\u0E48\u0E19 6\u20137")))), React.createElement("div", {
+  }), React.createElement("div", null, React.createElement("strong", null, "\u0E02\u0E31\u0E49\u0E19\u0E15\u0E2D\u0E19\u0E16\u0E31\u0E14\u0E44\u0E1B"), React.createElement("p", null, "\u0E40\u0E0A\u0E37\u0E48\u0E2D\u0E21\u0E23\u0E30\u0E1A\u0E1A\u0E41\u0E25\u0E30\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C\u0E43\u0E19\u0E40\u0E0B\u0E2A\u0E0A\u0E31\u0E48\u0E19 3 \u0E08\u0E31\u0E14\u0E01\u0E32\u0E23\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E08\u0E23\u0E34\u0E07\u0E43\u0E19\u0E40\u0E0B\u0E2A\u0E0A\u0E31\u0E48\u0E19 4 \u0E15\u0E48\u0E2D\u0E2D\u0E32\u0E22\u0E38\u0E43\u0E19\u0E40\u0E0B\u0E2A\u0E0A\u0E31\u0E48\u0E19 5 \u0E41\u0E25\u0E30\u0E2D\u0E35\u0E40\u0E21\u0E25\u0E43\u0E19\u0E40\u0E0B\u0E2A\u0E0A\u0E31\u0E48\u0E19 6\u20137")))), React.createElement("div", {
     className: "dialog-footer"
   }, React.createElement("button", {
     className: "button primary",

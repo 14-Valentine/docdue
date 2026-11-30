@@ -1,7 +1,0 @@
-{
-  "sourceDigest": "88c93f7b2114f78e9be07d92f66250191b5d355976aa925799de9ea261ee04fe",
-  "htmlDigest": "27842a15dce4863ef729e8e31ef69f4557a3a69281492493cdfb8ece71deea82",
-  "compiler": "@babel/standalone@7.28.5 (build time only)",
-  "runtime": "React 19.2.0 via pinned HTTPS ESM CDN",
-  "includesDemoRecords": false
-}

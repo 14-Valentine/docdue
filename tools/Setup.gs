@@ -37,7 +37,6 @@ function setupDocDueDatabase() {
 }
 
 function setupDocDueTrigger() {
-  var auth = notificationOwner_();
-  if (!(auth.properties.getProperty('LINE_CHANNEL_ACCESS_TOKEN') || '').trim()) throw new Error('ตั้งค่า LINE_CHANNEL_ACCESS_TOKEN ก่อนติดตั้ง Trigger');
   installNotificationTrigger_();
+  installEmailTestTrigger_();
 }
