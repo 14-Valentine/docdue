@@ -1,1 +1,14 @@
-* text=auto eol=lf
+# Keep Apps Script bundle checksums and source line endings stable on Windows checkouts.
+/apps-script/**/*.gs text eol=lf
+/apps-script/**/*.html text eol=lf
+/apps-script/**/*.json text eol=lf
+/tools/Setup.gs text eol=lf
+/outputs/session-*/**/*.gs text eol=lf
+/outputs/session-*/**/*.html text eol=lf
+/outputs/session-*/**/*.json text eol=lf
+/outputs/session-*/**/*.mjs text eol=lf
+/src/*.js text eol=lf
+/src/*.jsx text eol=lf
+/src/*.css text eol=lf
+/tools/*.mjs text eol=lf
+/tests/*.js text eol=lf

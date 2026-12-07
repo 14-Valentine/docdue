@@ -1,0 +1,232 @@
+import { DEMO_RECORDS } from './model.js';
+
+// This adapter deliberately never falls back to demo data after a live failure.
+export const IS_LIVE = globalThis.DOCDUE_MODE === 'live';
+
+const WRITE_ERRORS = {
+  DATA_LIMIT: 'พื้นที่บันทึกข้อมูลเต็ม กรุณาติดต่อผู้ดูแล',
+  CONFLICT: 'ข้อมูลรายการเปลี่ยนไปแล้ว กรุณาโหลดข้อมูลล่าสุดก่อนแก้ไข',
+  NOT_FOUND: 'ไม่พบรายการนี้แล้ว กรุณาโหลดข้อมูลล่าสุด',
+  VALIDATION_FAILED: 'ข้อมูลไม่ผ่านการตรวจสอบ กรุณาตรวจสอบช่องที่กรอก',
+  DOCUMENT_RECOVERY_CONFLICT: 'ข้อมูลเอกสารขัดแย้ง กรุณาให้เจ้าของชีตตรวจการบันทึกที่ค้าง',
+  RECIPIENT_RECOVERY_CONFLICT: 'ข้อมูลผู้รับขัดแย้ง กรุณาให้เจ้าของชีตตรวจสอบและแก้ไขรายการผู้รับที่บันทึกค้าง',
+  RECIPIENT_WRITE_DISCARDED: 'เจ้าของชีตเลือกเก็บข้อมูลผู้รับเดิมไว้แล้ว กรุณาโหลดข้อมูลล่าสุด',
+  DUPLICATE_DOCUMENT_NUMBER: 'เลขที่เอกสารนี้ถูกใช้แล้ว กรุณาระบุเลขอื่น',
+  DUPLICATE_RECIPIENT_EMAIL: 'อีเมลนี้ถูกใช้กับผู้รับคนอื่นแล้ว กรุณาใช้อีเมลอื่น',
+  REQUEST_REUSED: 'คำขอนี้ถูกใช้กับข้อมูลอื่นแล้ว กรุณาโหลดข้อมูลล่าสุด',
+  BUSY: 'ระบบกำลังบันทึกข้อมูลอื่น กรุณาลองอีกครั้ง',
+  WRITE_FAILED: 'บันทึกข้อมูลไม่สำเร็จ กรุณาลองอีกครั้ง',
+  ACCESS_DENIED: 'บัญชีนี้ไม่มีสิทธิ์บันทึกข้อมูล',
+  CONFIG_REQUIRED: 'ผู้ดูแลต้องตั้งค่าการเชื่อมต่อก่อนใช้งาน',
+  DEPLOYMENT_INVALID: 'การตั้งค่า Web App ไม่ถูกต้อง กรุณาติดต่อผู้ดูแล',
+  SCHEMA_INVALID: 'โครงสร้างตารางไม่ตรงกับระบบ กรุณาติดต่อผู้ดูแล',
+  TIMEZONE_INVALID: 'เขตเวลาฐานข้อมูลไม่ถูกต้อง กรุณาติดต่อผู้ดูแล',
+  ATTACHMENT_INVALID: 'กรุณาเลือกไฟล์ PDF หรือ DOCX ที่ถูกต้อง ขนาดไม่เกิน 5 MiB',
+  ATTACHMENT_CONFIG_REQUIRED: 'ผู้ดูแลยังไม่ได้ตั้งค่าบริการไฟล์แนบ',
+  ATTACHMENT_UNAVAILABLE: 'ยังยืนยันผลจากบริการไฟล์แนบไม่ได้ กรุณาลองคำขอเดิม',
+  MAIL_CONFIG_REQUIRED: 'บัญชีเจ้าของชีตยังไม่ได้อนุญาตสิทธิ์ส่งอีเมล',
+  MAIL_QUOTA_EXCEEDED: 'โควตาการส่งอีเมลของบัญชีเจ้าของชีตหมดสำหรับวันนี้',
+  MAIL_TEST_QUEUE_UNAVAILABLE: 'คิวทดสอบยังไม่พร้อม กรุณาให้เจ้าของชีตตรวจ Trigger',
+  MAIL_TEST_ALREADY_QUEUED: 'ผู้รับนี้มีคำขอทดสอบรอส่งอยู่',
+  MAIL_TEST_OWNER_REVIEW: 'ให้เจ้าของชีตตรวจผลคำขอก่อนหน้าก่อนส่งทดสอบอีกครั้ง',
+  MAIL_TEST_REJECTED: 'ระบบหยุดคำขอก่อนส่งอีเมล กรุณาให้เจ้าของชีตตรวจคิว',
+  RECIPIENT_UNAVAILABLE: 'ผู้รับนี้ไม่มีอยู่หรือปิดใช้งานแล้ว',
+  RECIPIENT_CHANGED: 'ข้อมูลผู้รับเปลี่ยนแล้ว กรุณาโหลดหน้าใหม่และเลือกผู้รับอีกครั้ง',
+  MAIL_RESULT_UNKNOWN: 'ยังยืนยันผลส่งอีเมลทดสอบไม่ได้ กรุณาตรวจกล่องจดหมายก่อนส่งใหม่',
+  MAIL_SEND_FAILED: 'ส่งอีเมลทดสอบไม่สำเร็จ กรุณาให้เจ้าของชีตตรวจการตั้งค่า',
+};
+
+function defaultTimeoutMs(fallback = 30000) {
+  const override = globalThis.DOCDUE_TIMEOUT_MS;
+  return Number.isSafeInteger(override) && override > 0 ? override : fallback;
+}
+
+function callServer(method, payload, { run = globalThis.google?.script?.run, timeoutMs = defaultTimeoutMs(30000), timeoutMessage, failureMessage } = {}) {
+  if (!run) return Promise.reject(new Error('ไม่พบการเชื่อมต่อ Apps Script'));
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (handler, value) => { if (settled) return; settled = true; clearTimeout(timer); handler(value); };
+    const timer = setTimeout(() => {
+      const error = new Error(timeoutMessage || 'การเชื่อมต่อล่าช้า อาจบันทึกข้อมูลแล้ว ให้ลองส่งคำขอเดิมอีกครั้ง หรือออกจากฟอร์มเพื่อโหลดข้อมูลใหม่');
+      error.uncertain = true;
+      finish(reject, error);
+    }, timeoutMs);
+    try {
+      run.withSuccessHandler(value => finish(resolve, value))
+        .withFailureHandler(() => {
+          const error = new Error(failureMessage || 'ติดต่อ Apps Script ไม่สำเร็จ อาจบันทึกข้อมูลแล้ว ให้ลองส่งคำขอเดิมอีกครั้ง หรือออกจากฟอร์มเพื่อโหลดข้อมูลใหม่');
+          error.uncertain = true;
+          finish(reject, error);
+        })[method](payload);
+    } catch (_) {
+      const error = new Error('เริ่มคำขอ Apps Script ไม่สำเร็จ');
+      finish(reject, error);
+    }
+  });
+}
+
+function readWriteResponse(response) {
+  if (!response?.ok) {
+    const code = response?.error?.code || 'WRITE_FAILED';
+    const table = response?.error?.table;
+    const capacityError = code === 'DATA_LIMIT' && (table === 'Documents' || table === 'AuditLog');
+    const error = new Error(capacityError ? `ชีต ${table} เต็ม กรุณาติดต่อผู้ดูแล` : WRITE_ERRORS[code] || WRITE_ERRORS.WRITE_FAILED);
+    error.code = code;
+    const definitelyUncommitted = new Set(['CONFLICT', 'NOT_FOUND', 'VALIDATION_FAILED', 'DUPLICATE_DOCUMENT_NUMBER', 'DUPLICATE_RECIPIENT_EMAIL', 'DOCUMENT_RECOVERY_CONFLICT', 'RECIPIENT_RECOVERY_CONFLICT', 'RECIPIENT_WRITE_DISCARDED', 'REQUEST_REUSED', 'BUSY', 'ACCESS_DENIED', 'CONFIG_REQUIRED', 'DEPLOYMENT_INVALID', 'SCHEMA_INVALID', 'TIMEZONE_INVALID', 'DATA_LIMIT', 'ATTACHMENT_INVALID', 'ATTACHMENT_CONFIG_REQUIRED']);
+    if (!definitelyUncommitted.has(code) || (capacityError && response.error.pending === true)) error.uncertain = true;
+    throw error;
+  }
+  const data = response.data;
+  if (!data || data.mode !== 'live' || data.readOnly !== false || !Array.isArray(data.records) || !Array.isArray(data.branches) || !Array.isArray(data.recipients) || typeof data.user?.email !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(data.today)) {
+    const error = new Error('ข้อมูลตอบกลับหลังบันทึกไม่ครบ อาจบันทึกข้อมูลแล้ว ให้ลองส่งคำขอเดิมอีกครั้ง หรือโหลดข้อมูลล่าสุด');
+    error.code = 'MALFORMED_RESPONSE';
+    error.uncertain = true;
+    throw error;
+  }
+  return data;
+}
+
+export async function saveDocument({ requestId, record, attachment }, options = {}) {
+  let change;
+  if (attachment?.action === 'remove') change = { action: 'remove' };
+  if (attachment?.action === 'replace') {
+    const file = attachment.file;
+    const base64 = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result.split(',')[1]);
+      reader.onerror = reader.onabort = () => reject(new Error('อ่านไฟล์จากเครื่องไม่สำเร็จ กรุณาเลือกไฟล์อีกครั้ง'));
+      reader.readAsDataURL(file);
+    });
+    change = { action: 'replace', name: file.name, base64 };
+  }
+  const serverOptions = change?.action === 'replace' && options.timeoutMs === undefined
+    ? { ...options, timeoutMs: defaultTimeoutMs(90000) }
+    : options;
+  return readWriteResponse(await callServer('saveDocument', { requestId, record, ...(change ? { attachment: change } : {}) }, serverOptions));
+}
+
+export async function openDocumentAttachment(id, options = {}) {
+  const serverOptions = options.timeoutMs === undefined ? { ...options, timeoutMs: defaultTimeoutMs(90000) } : options;
+  let response;
+  try {
+    response = await callServer('openDocumentAttachment', { id }, serverOptions);
+  } catch (_) {
+    throw new Error('เปิดไฟล์แนบไม่สำเร็จ กรุณาลองอีกครั้ง');
+  }
+  if (response?.error?.code === 'ACCESS_DENIED') throw new Error('บัญชีนี้ไม่มีสิทธิ์เปิดไฟล์แนบ');
+  const file = response?.data;
+  if (!response?.ok || typeof file?.name !== 'string' || typeof file.base64 !== 'string' || file.base64.length > 6990508 ||
+      file.base64.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(file.base64) ||
+      !['application/pdf', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'].includes(file.mimeType)) {
+    throw new Error('เปิดไฟล์แนบไม่สำเร็จ กรุณาตรวจสอบว่าไฟล์ยังอยู่หรือแจ้งผู้ดูแล');
+  }
+  try {
+    const binary = atob(file.base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+    return { name: file.name, blob: new Blob([bytes], { type: file.mimeType }) };
+  } catch (_) {
+    throw new Error('เปิดไฟล์แนบไม่สำเร็จ กรุณาตรวจสอบว่าไฟล์ยังอยู่หรือแจ้งผู้ดูแล');
+  }
+}
+
+export async function closeDocument({ requestId, id, revision }, options = {}) {
+  return readWriteResponse(await callServer('closeDocument', { requestId, id, revision }, options));
+}
+
+export async function renewDocument({ requestId, id, revision, record }, options = {}) {
+  return readWriteResponse(await callServer('renewDocument', { requestId, id, revision, record }, options));
+}
+
+export async function listArchivedDocuments({ search, offset }, options = {}) {
+  const failureMessage = 'โหลดรายการที่ปิดแล้วไม่สำเร็จ กรุณาลองใหม่';
+  const response = await callServer('listArchivedDocuments', { search, offset }, options)
+    .catch(() => { throw new Error(failureMessage); });
+  if (!response?.ok) {
+    const code = response?.error?.code;
+    throw new Error(code === 'ACCESS_DENIED' ? 'บัญชีนี้ไม่มีสิทธิ์เข้าถึงรายการที่ปิดแล้ว' : failureMessage);
+  }
+  const data = response.data;
+  const validOffset = data?.nextOffset === null || (Number.isSafeInteger(data?.nextOffset) && data.nextOffset === offset + 50);
+  if (!validOffset || !Array.isArray(data?.records) || data.records.length > 50 || data.records.some(record =>
+    !record || ['id', 'name', 'detail', 'branch'].some(key => typeof record[key] !== 'string' || !record[key]) ||
+    (record.expiryMode === 'undated' ? record.endDate !== '' : typeof record.endDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(record.endDate)) ||
+    ['companyName', 'documentNumber'].some(key => record[key] !== undefined && typeof record[key] !== 'string')
+  )) throw new Error(failureMessage);
+  return data;
+}
+
+export async function getDocumentHistory({ id }, { run = globalThis.google?.script?.run, timeoutMs = 30000 } = {}) {
+  let response;
+  try {
+    response = await callServer('getDocumentHistory', { id }, { run, timeoutMs });
+  } catch (cause) {
+    const error = new Error('อ่านประวัติเอกสารไม่สำเร็จ กรุณาลองใหม่');
+    if (cause?.code) error.code = cause.code;
+    throw error;
+  }
+  if (!response?.ok) {
+    const error = new Error(response?.error?.code === 'ACCESS_DENIED' ? WRITE_ERRORS.ACCESS_DENIED : 'อ่านประวัติเอกสารไม่สำเร็จ กรุณาลองใหม่');
+    error.code = response?.error?.code || 'READ_FAILED';
+    throw error;
+  }
+  const data = response.data;
+  if (!Array.isArray(data?.records) || !Array.isArray(data?.audit)) throw new Error('ข้อมูลประวัติที่ได้รับไม่ครบถ้วน');
+  return data;
+}
+
+export async function saveRecipient(request, options = {}) {
+  return readWriteResponse(await callServer('saveRecipient', request, options));
+}
+
+export async function sendEmailTest({ requestId, recipientId, recipientVersion, acknowledgeUncertainRequestId, statusOnly }, options = {}) {
+  const request = { requestId, recipientId, recipientVersion, ...(acknowledgeUncertainRequestId ? { acknowledgeUncertainRequestId } : {}), ...(statusOnly ? { statusOnly: true } : {}) };
+  const serverOptions = statusOnly
+    ? { ...options, timeoutMessage: 'ตรวจสถานะการส่งอีเมลล่าช้า กรุณากดตรวจสถานะอีกครั้ง', failureMessage: 'ติดต่อ Apps Script เพื่อตรวจสถานะไม่สำเร็จ กรุณากดตรวจสถานะอีกครั้ง' }
+    : options;
+  const response = await callServer('sendEmailTest', request, serverOptions);
+  if (!response?.ok) {
+    const code = response?.error?.code || 'MAIL_SEND_FAILED';
+    const error = new Error(WRITE_ERRORS[code] || WRITE_ERRORS.MAIL_SEND_FAILED);
+    error.code = code;
+    if (/^[0-9a-f-]{36}$/i.test(response?.error?.pendingRequestId || '')) error.pendingRequestId = response.error.pendingRequestId;
+    const definitelyRejected = new Set(['VALIDATION_FAILED', 'ACCESS_DENIED', 'CONFIG_REQUIRED', 'DEPLOYMENT_INVALID', 'SCHEMA_INVALID', 'TIMEZONE_INVALID', 'BUSY', 'DATA_LIMIT', 'REQUEST_REUSED', 'MAIL_CONFIG_REQUIRED', 'MAIL_QUOTA_EXCEEDED', 'RECIPIENT_UNAVAILABLE', 'RECIPIENT_CHANGED', 'RECIPIENT_RECOVERY_CONFLICT', 'MAIL_TEST_QUEUE_UNAVAILABLE', 'MAIL_TEST_ALREADY_QUEUED', 'MAIL_TEST_OWNER_REVIEW', 'MAIL_TEST_REJECTED', 'NOT_FOUND']);
+    if (!definitelyRejected.has(code)) error.uncertain = true;
+    throw error;
+  }
+  if (response.data?.accepted !== true && !(response.data?.queued === true && /^[0-9a-f-]{36}$/i.test(response.data.requestId || ''))) {
+    const error = new Error('ข้อมูลยืนยันผลส่งอีเมลทดสอบไม่ครบ กรุณาตรวจกล่องจดหมายก่อนส่งใหม่');
+    error.code = 'MALFORMED_RESPONSE';
+    error.uncertain = true;
+    throw error;
+  }
+  return response.data;
+}
+
+export async function loadBootstrap({ mode = IS_LIVE ? 'live' : 'demo', run = globalThis.google?.script?.run, timeoutMs = 30000 } = {}) {
+  if (mode === 'demo') {
+    return { mode: 'demo', today: '2027-05-06', user: { name: 'ผู้ดูแล A', email: '' }, isOwner: true, branches: ['นวนคร', 'สุวรรณภูมิ', 'ชลบุรี'], recipients: [{ id: 'a', name: 'ผู้ดูแล A' }, { id: 'b', name: 'ผู้ดูแล B' }], recipientSettings: [], records: structuredClone(DEMO_RECORDS), readOnly: false };
+  }
+  if (mode !== 'live' || !run) throw new Error('ต้องเปิดผ่าน URL ของ Apps Script Web App เพื่ออ่านข้อมูลจริง');
+  const response = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('การเชื่อมต่อใช้เวลานาน กรุณาลองโหลดข้อมูลอีกครั้ง')), timeoutMs);
+    const finish = handler => value => { clearTimeout(timer); handler(value); };
+    try {
+      run.withSuccessHandler(finish(resolve)).withFailureHandler(finish(() => reject(new Error('ติดต่อ Apps Script ไม่สำเร็จ กรุณาตรวจบัญชีและสิทธิ์แล้วลองอีกครั้ง')))).getBootstrap();
+    } catch (_) { clearTimeout(timer); reject(new Error('เริ่มการเชื่อมต่อ Apps Script ไม่สำเร็จ')); }
+  });
+  if (!response?.ok) {
+    const messages = {
+      ACCESS_DENIED: 'บัญชีนี้ไม่มีสิทธิ์เข้าถึง กรุณาใช้บัญชี Google ที่ผู้ดูแลอนุญาต',
+      CONFIG_REQUIRED: 'ผู้ดูแลต้องตั้งค่าการเชื่อมต่อก่อนใช้งาน',
+      DEPLOYMENT_INVALID: 'การตั้งค่า Web App ไม่ถูกต้อง กรุณาติดต่อผู้ดูแล',
+      SCHEMA_INVALID: 'โครงสร้างตารางไม่ตรงกับระบบ กรุณาติดต่อผู้ดูแล',
+      TIMEZONE_INVALID: 'เขตเวลาฐานข้อมูลไม่ถูกต้อง กรุณาติดต่อผู้ดูแล',
+      DATA_INVALID: 'พบข้อมูลที่ไม่ถูกต้องในตาราง กรุณาติดต่อผู้ดูแล',
+    };
+    throw new Error(messages[response?.error?.code] || 'อ่านข้อมูล Google Sheets ไม่สำเร็จ กรุณาลองใหม่หรือติดต่อผู้ดูแล');
+  }
+  const data = response.data;
+  if (data?.mode !== 'live' || !Array.isArray(data.records) || !Array.isArray(data.branches) || !Array.isArray(data.recipients) || typeof data.user?.email !== 'string' || typeof data.isOwner !== 'boolean' || !/^\d{4}-\d{2}-\d{2}$/.test(data.today) || typeof data.readOnly !== 'boolean') throw new Error('ข้อมูลตอบกลับไม่ครบถ้วน กรุณาติดต่อผู้ดูแล');
+  return data;
+}
