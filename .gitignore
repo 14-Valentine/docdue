@@ -1,15 +1,12 @@
+# Dependencies & build outputs
 node_modules/
 dist/
-outputs/*
-!outputs/session-*/
-.cache/
-.npm-cache/
-.playwright-mcp/
+outputs/
+
+# Local secrets & deployment metadata (never commit)
+apps-script/deployment.json
+*.local.json
 .env
 .env.*
-.npmrc
-.clasp.json
-.clasprc.json
-*.log
-apps-script/deployment.json
-apps-script/script-properties.json
+.DS_Store
+Thumbs.db

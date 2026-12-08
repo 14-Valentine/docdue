@@ -1,13 +1,13 @@
 {
-  "session": "session-31",
-  "sourceDigest": "5617d1fdf774d5e8810442606aebf319c89a52b0819b73f5f4350cc43789052f",
-  "compiledAt": "2026-12-07T07:58:07.568Z",
+  "session": "session-36",
+  "sourceDigest": "8a624b4bd3e3f67587c0521a69f31a56253ac6501e59e989d3c5d42e63082b2b",
+  "compiledAt": "2026-12-08T03:03:46.496Z",
   "compiler": "esbuild@0.25.12 (bundled, build time only)",
   "runtime": "React 19.2.0 bundled into Index.html (no runtime JS CDN)",
   "includesDemoRecords": false,
   "files": {
-    "Code.gs": "9b8b7b615860dd3db0b2869a46bbf5341dc46a22d64ddba75a536f11072ef5e8",
-    "Index.html": "16ef13ef132d380196c53cf6fa57300399ccb066a458b8f943f5932d630c99bb",
+    "Code.gs": "e4b273759cba467bf7fb645adbe1efdf8e23c5fd9519c744998e0f8ee739be9c",
+    "Index.html": "0eb5355d3ae2a3e328323358be39b6e9f0c68c6d724c4774bce7c3b428440a53",
     "PrivacyPolicy.html": "7e57ddf4560370cfc31c50cbbd0564c5fe25880df6b033cde65dfcc1c5ebd053",
     "appsscript.json": "0054a0602608b08a04c6f2edeae31fe33ca05b3b9bb4ffbeb98e62a3b008545c"
   },
@@ -15,11 +15,11 @@
     "Code.gs": "f2a5f5f1c2b856b1f41afe5e3a4496f5edf8d28dfdf090d513aab9c67696948a",
     "appsscript.json": "3c7a7796becfe08e0718e2fddaca35cbbbf9cca1b397bcb0aa1431842d342c46"
   },
-  "setupDigest": "4ed24cec532a304b4dab018164faaff1056ef7d51940b1d4f0025a7202738989",
-  "frontendDigest": "b4192a08bcd34079dc09c10021c33074269cd57aba0baac8bda0f1e5df8b2fc9",
+  "setupDigest": "48d952db934d795be0c747b17bc96a74b6045c30036fe111749829d85c0674bf",
+  "frontendDigest": "d282d2e0e6c0aa700cc1f9581005feb10ceb40ea4ddc6f82bdc49fc453749d41",
   "testCode": {
     "path": "test-10/Code.gs",
-    "sha256": "09dca3afeb928857edac9f4162083b5db1cedc5af9c9f9a3fa278b47f9682831",
+    "sha256": "903404447ab41630ff7bf545c341dc2c3a41ebb81668f75203cdbb57f0bd9176",
     "hour": 10
   }
 }

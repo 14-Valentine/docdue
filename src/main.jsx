@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { LayoutDashboard, Files, Bell, Building2, Plus, ArrowUpRight, ArrowRight, ChevronDown, Search, SlidersHorizontal, CalendarDays, Clock3, ShieldCheck, TriangleAlert, CircleCheck, X, Ellipsis, RotateCcw, Check, Info, FlaskConical, FileText, Users, Menu, ChevronRight, CircleHelp, Inbox, Send, Mail, UserRound, Hash } from 'lucide-react';
-import { STATUS, formatDate, formatDocumentTitle, daysLeft, getStatus, summarize, filterRecords, isReminderDay, validateRecord } from './model.js';
+import { LayoutDashboard, Files, Bell, BellOff, Building2, Plus, ArrowUpRight, ArrowRight, ChevronDown, Search, SlidersHorizontal, CalendarDays, Clock3, ShieldCheck, TriangleAlert, CircleCheck, X, Ellipsis, RotateCcw, Check, Info, FlaskConical, FileText, Users, Menu, ChevronRight, CircleHelp, Inbox, Send, Mail, UserRound, Hash, Tag, MapPin, Banknote, Database } from 'lucide-react';
+import { STATUS, formatDate, formatDocumentTitle, formatBudget, formatExpiryMonth, daysLeft, getStatus, summarize, summarizeRisks, summarizeBudgets, buildExpiryTimeline, filterRecords, isReminderDay, validateRecord, startYear, documentTypeKey } from './model.js';
 import { IS_LIVE, loadBootstrap, saveDocument, closeDocument, renewDocument, getDocumentHistory, listArchivedDocuments, openDocumentAttachment } from './api.js';
 import RecipientsDialog, { useModal } from './RecipientsDialog.jsx';
 
@@ -33,6 +33,22 @@ function DocumentTitle({ record }) {
   return <span className="doc-title-text">{name || company}</span>;
 }
 
+function formatThaiDateTime(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat('th-TH-u-ca-gregory', { timeZone: 'Asia/Bangkok', year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(date);
+}
+
+function RecordExtraMeta({ record }) {
+  const budgetText = formatBudget(record.budget);
+  if (!record.documentType && !record.location && !budgetText) return null;
+  return <>
+    {record.documentType && <span className="meta-chip subtle"><Icon icon={Tag} size={11} />{record.documentType}</span>}
+    {record.location && <span className="meta-chip subtle"><Icon icon={MapPin} size={11} />{record.location}</span>}
+    {budgetText && <span className="meta-chip subtle"><Icon icon={Banknote} size={11} />{budgetText} บาท</span>}
+  </>;
+}
+
 function isBackdropPointerDown(event) {
   if (event.target !== event.currentTarget) return false;
   const rect = event.currentTarget.getBoundingClientRect();
@@ -44,8 +60,8 @@ function canPreviewPdfInline() {
   return navigator.pdfViewerEnabled !== false && !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
 }
 
-function AttachmentButton({ record }) {
-  const [open, setOpen] = useState(false);
+function AttachmentButton({ record, standalone = false }) {
+  const [open, setOpen] = useState(standalone);
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const dialog = useRef(null);
@@ -71,17 +87,20 @@ function AttachmentButton({ record }) {
   }, [open, record.id, record.attachment, record.demoFile]);
   if (!record.attachment) return null;
   function close() { setOpen(false); setResult(null); setError(''); }
+  const appUrl = standalone && typeof globalThis.DOCDUE_APP_URL === 'string' && globalThis.DOCDUE_APP_URL ? globalThis.DOCDUE_APP_URL : '';
   return <>
-    <button type="button" className="text-button attachment-button" onClick={() => setOpen(true)}><Icon icon={FileText} size={16} />เปิดไฟล์แนบ</button>
+    {(!standalone || !open) && <button type="button" className="text-button attachment-button" onClick={() => setOpen(true)}><Icon icon={FileText} size={16} />เปิดไฟล์แนบ</button>}
     {open && <dialog ref={dialog} className="record-dialog attachment-dialog" aria-label="ไฟล์แนบ" onCancel={event => { event.preventDefault(); event.stopPropagation(); close(); }}>
-      <div className="dialog-header"><h2>{record.attachment.name}</h2><button type="button" className="icon-button" aria-label="ปิดไฟล์แนบ" onClick={close}><Icon icon={X} /></button></div>
+      <div className="dialog-header"><h2>{result?.name || record.attachment.name}</h2><button type="button" className="icon-button" aria-label="ปิดไฟล์แนบ" onClick={close}><Icon icon={X} /></button></div>
       <div className="dialog-body">
         {!result && !error && <p role="status">กำลังตรวจสิทธิ์และโหลดไฟล์…</p>}
         {error && <p className="form-error" role="alert">{error}</p>}
         {result?.inlinePdf && <iframe title={result.name} src={result.url} />}
-        {result && <div className="attachment-actions">
-          {result.pdf && <a className="button secondary small" href={result.url} target="_blank" rel="noopener noreferrer">เปิดในแท็บใหม่</a>}
-          <a className="button secondary small" href={result.url} download={result.name}>ดาวน์โหลดไฟล์</a>
+        {result && !result.inlinePdf && <p className="muted attachment-note">{result.pdf ? 'เบราว์เซอร์นี้ไม่รองรับการแสดงตัวอย่าง PDF ในหน้านี้ กรุณาเปิดในแท็บใหม่หรือดาวน์โหลดไฟล์' : 'ไฟล์ DOCX ไม่สามารถแสดงตัวอย่างในหน้านี้ได้ กรุณาดาวน์โหลดไฟล์เพื่อเปิดดู'}</p>}
+        {(result || appUrl) && <div className="attachment-actions">
+          {result?.pdf && <a className="button secondary small" href={result.url} target="_blank" rel="noopener noreferrer">เปิดในแท็บใหม่</a>}
+          {result && <a className="button secondary small" href={result.url} download={result.name}>ดาวน์โหลดไฟล์</a>}
+          {appUrl && <a className="button primary small" href={appUrl} target="_top">เปิดหน้าหลัก DocDue</a>}
         </div>}
       </div>
     </dialog>}
@@ -94,14 +113,15 @@ function Confirmation({ titleId, onCancel, busy = false, children }) {
   return <dialog ref={ref} className="confirm-dialog" role="alertdialog" aria-labelledby={titleId} onCancel={event => { event.preventDefault(); event.stopPropagation(); if (!busy) onCancel(); }}>{children}</dialog>;
 }
 
-function RecordForm({ record, defaultBranch, renewing = false, onClose, onSave, onReload, onOpenRecipients }) {
+function RecordForm({ record, defaultBranch, documentTypes, renewing = false, onClose, onSave, onReload, onOpenRecipients }) {
   const { branches: BRANCHES, recipients: RECIPIENTS, recipientSettings = [], records: existingRecords = [] } = useContext(DataContext);
   const dialog = useRef(null);
   const errorRef = useRef(null);
   const submitPending = useRef(false);
   const savedDatedRef = useRef(null);
   const backdropDown = useRef(false);
-  const [draft, setDraft] = useState(record ? { ...record, companyName: record.companyName || '', documentNumber: record.documentNumber || '', startDate: renewing ? '' : record.startDate, endDate: renewing ? '' : record.endDate, reminderDays: [...(record.reminderDays || [])], recipientIds: [...(record.recipientIds || [])] } : { companyName: '', documentNumber: '', name: '', detail: '', branch: defaultBranch || BRANCHES[0], startDate: '', endDate: '', notify: IS_LIVE ? false : true, reminderDays: [30, 7], recipientIds: IS_LIVE ? [] : ['a'] });
+  const [draft, setDraft] = useState(record ? { ...record, companyName: record.companyName || '', documentNumber: record.documentNumber || '', documentType: record.documentType || '', location: record.location || '', budget: record.budget === undefined || record.budget === null ? '' : String(record.budget), startDate: renewing ? '' : record.startDate, endDate: renewing ? '' : record.endDate, reminderDays: [...(record.reminderDays || [])], recipientIds: [...(record.recipientIds || [])] } : { companyName: '', documentNumber: '', documentType: '', location: '', budget: '', name: '', detail: '', branch: defaultBranch || BRANCHES[0], startDate: '', endDate: '', notify: IS_LIVE ? false : true, reminderDays: [30, 7], recipientIds: IS_LIVE ? [] : ['a'] });
+  const initialDraftSnapshot = useRef(JSON.stringify(draft));
   const [extraDay, setExtraDay] = useState('');
   const [attachmentChange, setAttachmentChange] = useState(null);
   const [error, setError] = useState('');
@@ -111,6 +131,12 @@ function RecordForm({ record, defaultBranch, renewing = false, onClose, onSave, 
   const [retryRequest, setRetryRequest] = useState(null);
   const [closeConfirm, setCloseConfirm] = useState(false);
   const [renewConfirm, setRenewConfirm] = useState(false);
+  const isDirty = JSON.stringify(draft) !== initialDraftSnapshot.current || extraDay !== '' || attachmentChange !== null;
+  function requestClose() {
+    if (saving) return;
+    if (!isDirty && !uncertain) { onClose(); return; }
+    setCloseConfirm(true);
+  }
   const undated = !renewing && draft.expiryMode === 'undated';
   const previousEndDate = renewing && record.expiryMode !== 'undated' ? record.endDate : '';
   const recipientOptions = IS_LIVE
@@ -162,7 +188,7 @@ function RecordForm({ record, defaultBranch, renewing = false, onClose, onSave, 
   function addDay() {
     if (saving || uncertain) return;
     const day = Number(extraDay);
-    if (!/^\d+$/.test(extraDay) || !isReminderDay(day)) { setError('กรุณาระบุจำนวนวันเป็นจำนวนเต็มตั้งแต่ 0 ถึง 9007199254740991'); return; }
+    if (!/^\d+$/.test(extraDay) || !isReminderDay(day)) { setError('กรุณาระบุจำนวนวันเป็นจำนวนเต็มตั้งแต่ 0 ขึ้นไป'); return; }
     update('reminderDays', [...new Set([...draft.reminderDays, day])].sort((a, b) => b - a)); setExtraDay('');
   }
   function submit(event) {
@@ -175,8 +201,10 @@ function RecordForm({ record, defaultBranch, renewing = false, onClose, onSave, 
       || (previousEndDate && draft.endDate <= previousEndDate ? `กรุณาเลือกวันที่สิ้นสุดรอบใหม่หลังวันที่ ${formatDate(previousEndDate)}` : '')
       || (draft.notify && readyRecipientCount !== draft.recipientIds.length ? 'กรุณาเลือกเฉพาะผู้รับที่พร้อมรับอีเมล' : '');
     if (message) { setError(message); return; }
-    const normalized = { ...draft, companyName: draft.companyName.trim(), documentNumber: draft.documentNumber.trim(), name: draft.name.trim(), detail: draft.detail.trim(), reminderDays: [...new Set(draft.reminderDays)].sort((a, b) => b - a) };
-    const fields = ['companyName', 'documentNumber', 'name', 'detail', 'branch', 'startDate', 'endDate', 'notify', 'reminderDays', 'recipientIds', 'expiryMode'];
+    const trimmedBudget = typeof draft.budget === 'string' ? draft.budget.trim() : draft.budget;
+    const normalized = { ...draft, companyName: draft.companyName.trim(), documentNumber: draft.documentNumber.trim(), documentType: (draft.documentType || '').trim(), location: (draft.location || '').trim(), name: draft.name.trim(), detail: draft.detail.trim(), reminderDays: [...new Set(draft.reminderDays)].sort((a, b) => b - a) };
+    normalized.budget = trimmedBudget === '' || trimmedBudget === undefined ? '' : Number(trimmedBudget);
+    const fields = ['companyName', 'documentNumber', 'name', 'detail', 'branch', 'startDate', 'endDate', 'notify', 'reminderDays', 'recipientIds', 'expiryMode', 'documentType', 'location', 'budget'];
     if (!renewing) fields.push('id', 'revision');
     const request = retryRequest || {
       requestId: crypto.randomUUID(),
@@ -193,15 +221,15 @@ function RecordForm({ record, defaultBranch, renewing = false, onClose, onSave, 
       if (!saveError.uncertain) setRetryRequest(null);
     }).finally(() => { submitPending.current = false; setSaving(false); });
   }
-  return <dialog ref={dialog} className="record-dialog" aria-labelledby="form-title" onCancel={event => { event.preventDefault(); if (!saving) setCloseConfirm(true); }} onPointerDown={event => { backdropDown.current = isBackdropPointerDown(event); }} onClick={event => { if (backdropDown.current && event.target === event.currentTarget && !saving) setCloseConfirm(true); backdropDown.current = false; }}>
+  return <dialog ref={dialog} className="record-dialog" aria-labelledby="form-title" onCancel={event => { event.preventDefault(); requestClose(); }} onPointerDown={event => { backdropDown.current = isBackdropPointerDown(event); }} onClick={event => { if (backdropDown.current && event.target === event.currentTarget) requestClose(); backdropDown.current = false; }}>
     <form onSubmit={submit}>
-      <div className="dialog-header"><div><h2 id="form-title">{renewing ? 'ต่ออายุเอกสาร' : record ? 'แก้ไขเอกสาร' : 'เพิ่มเอกสาร'}</h2></div><button type="button" className="icon-button" aria-label="ปิดฟอร์ม" disabled={saving} onClick={() => setCloseConfirm(true)}><Icon icon={X} /></button></div>
+      <div className="dialog-header"><div><h2 id="form-title">{renewing ? 'ต่ออายุเอกสาร' : record ? 'แก้ไขเอกสาร' : 'เพิ่มเอกสาร'}</h2></div><button type="button" className="icon-button" aria-label="ปิดฟอร์ม" disabled={saving} onClick={requestClose}><Icon icon={X} /></button></div>
       <div className="dialog-body">
         {!IS_LIVE && <div className="notice compact"><Icon icon={FlaskConical} /><span>ข้อมูลจำลองจะรีเซ็ตเมื่อโหลดใหม่</span></div>}
         <div className="form-section-title"><h3>ข้อมูลเอกสาร</h3></div>
         <div className="form-grid">
           <label className="field">ชื่อบริษัท<input disabled={saving || uncertain} maxLength={200} placeholder="เช่น บริษัท ABC จำกัด" value={draft.companyName} onChange={e => update('companyName', e.target.value)} /></label>
-          <label className="field">ชื่อเอกสาร <span aria-hidden="true">*</span><input disabled={saving || uncertain} autoFocus required maxLength={150} placeholder="เช่น ใบเสนอราคา, พ.ร.บ." value={draft.name} onChange={e => update('name', e.target.value)} /></label>
+          <label className="field">ชื่อเอกสาร <span aria-hidden="true">*</span><input disabled={saving || uncertain} data-autofocus autoFocus required maxLength={150} placeholder="เช่น ใบเสนอราคา, พ.ร.บ." value={draft.name} onChange={e => update('name', e.target.value)} /></label>
         </div>
         <div className="title-preview" aria-live="polite">
           <span className="title-preview-label">หัวข้อที่แสดง</span>
@@ -213,6 +241,14 @@ function RecordForm({ record, defaultBranch, renewing = false, onClose, onSave, 
           <label className="field">สาขา <span aria-hidden="true">*</span><select disabled={saving || uncertain} required value={draft.branch} onChange={e => update('branch', e.target.value)}>{BRANCHES.map(branch => <option key={branch}>{branch}</option>)}</select></label>
           <label className="field">เลขที่เอกสาร<input disabled={saving || uncertain} maxLength={150} placeholder="เช่น DOC-001" value={draft.documentNumber} onChange={e => update('documentNumber', e.target.value)} /></label>
         </div>
+        <label className="field">ประเภท<input list="document-types" disabled={saving || uncertain} maxLength={100} placeholder="เช่น สัญญา, ใบอนุญาต, ประกันภัย" value={draft.documentType ?? ''} onChange={e => update('documentType', e.target.value)} /></label>
+        <datalist id="document-types">{documentTypes.map(type => <option key={type} value={type} />)}</datalist>
+        <label className="field">รายละเอียดเอกสาร <span aria-hidden="true">*</span><textarea disabled={saving || uncertain} required maxLength={500} rows={2} placeholder="เช่น ต่อ พ.ร.บ. รถยนต์" value={draft.detail} onChange={e => update('detail', e.target.value)} /></label>
+        <div className="form-section-title"><h3>สถานที่และระยะเวลา</h3></div>
+        <div className="form-grid">
+          <label className="field">สถานที่<input disabled={saving || uncertain} maxLength={250} placeholder="เช่น สำนักงานใหญ่, คลังสินค้า" value={draft.location ?? ''} onChange={e => update('location', e.target.value)} /></label>
+          <label className="field">ปี พ.ศ.<input readOnly placeholder="คำนวณจากวันที่เริ่มต้น" value={startYear(draft.startDate)} /></label>
+        </div>
         {!renewing && <label className="field">การหมดอายุ<select disabled={saving || uncertain} value={undated ? 'undated' : 'dated'} onChange={event => changeExpiry(event.target.value)}>
           <option value="dated">มีวันหมดอายุ</option><option value="undated">ไม่มีวันหมดอายุ</option>
         </select></label>}
@@ -223,13 +259,14 @@ function RecordForm({ record, defaultBranch, renewing = false, onClose, onSave, 
             <small>{previousEndDate ? `รอบเดิมสิ้นสุด ${formatDate(previousEndDate)} · รอบใหม่ต้องสิ้นสุดหลังรอบเดิม` : draft.endDate ? `${formatDate(draft.endDate)} • วัน/เดือน/ปี ค.ศ.` : 'เลือกจากปฏิทิน • ปี ค.ศ.'}</small>
           </label>}
         </div>
-        <label className="field">รายละเอียดเอกสาร <span aria-hidden="true">*</span><textarea disabled={saving || uncertain} required maxLength={500} rows={2} placeholder="เช่น ต่อ พ.ร.บ. รถยนต์" value={draft.detail} onChange={e => update('detail', e.target.value)} /></label>
-        {!renewing && <div className="attachment-field">
-          <label className="field">ไฟล์สัญญา<input type="file" accept=".pdf,.docx" disabled={saving || uncertain} onChange={selectAttachment} /><small>PDF หรือ DOCX ขนาดไม่เกิน 5 MiB · แนบได้ 1 ไฟล์</small></label>
+        <div className="form-section-title"><h3>งบประมาณและไฟล์แนบ</h3></div>
+        <label className="field">ค่าใช้จ่าย/งบประมาณ<input disabled={saving || uncertain} type="text" inputMode="decimal" placeholder="เช่น 15000 หรือ 15000.50" value={draft.budget ?? ''} onChange={e => update('budget', e.target.value)} /><small>ตัวเลขไม่ติดลบ สูงสุด 999,999,999,999.99 ทศนิยมไม่เกิน 2 ตำแหน่ง (ไม่ใส่เครื่องหมาย ,)</small></label>
+        <div className="attachment-field">
+          <label className="field">{renewing ? 'ไฟล์เอกสารรอบใหม่' : 'ไฟล์เอกสาร'}<input type="file" accept=".pdf,.docx" disabled={saving || uncertain} onChange={selectAttachment} /><small>{renewing ? 'PDF หรือ DOCX ขนาดไม่เกิน 5 MiB · แนบไฟล์สัญญาใหม่ได้ 1 ไฟล์ (ไม่บังคับ)' : 'PDF หรือ DOCX ขนาดไม่เกิน 5 MiB · แนบได้ 1 ไฟล์'}</small></label>
           {attachmentChange?.action === 'replace' && <p><strong>{attachmentChange.file.name}</strong> <button type="button" className="text-button" disabled={saving || uncertain} onClick={() => updateAttachment(null)}>ยกเลิกไฟล์ที่เลือก</button></p>}
-          {!attachmentChange && record?.attachment && <p><strong>{record.attachment.name}</strong> <button type="button" className="text-button" disabled={saving || uncertain} onClick={() => updateAttachment({ action: 'remove' })}>ถอดไฟล์แนบ</button></p>}
-          {attachmentChange?.action === 'remove' && <p>จะถอดไฟล์แนบเมื่อบันทึก <button type="button" className="text-button" disabled={saving || uncertain} onClick={() => updateAttachment(null)}>เก็บไฟล์เดิม</button></p>}
-        </div>}
+          {!renewing && !attachmentChange && record?.attachment && <p><strong>{record.attachment.name}</strong> <button type="button" className="text-button" disabled={saving || uncertain} onClick={() => updateAttachment({ action: 'remove' })}>ถอดไฟล์แนบ</button></p>}
+          {!renewing && attachmentChange?.action === 'remove' && <p>จะถอดไฟล์แนบเมื่อบันทึก <button type="button" className="text-button" disabled={saving || uncertain} onClick={() => updateAttachment(null)}>เก็บไฟล์เดิม</button></p>}
+        </div>
         {!undated && <>
         <div className="form-section-title"><h3>การแจ้งเตือน</h3></div>
         <div className="notification-toggle">
@@ -241,18 +278,18 @@ function RecordForm({ record, defaultBranch, renewing = false, onClose, onSave, 
           <button type="button" className="button secondary small" disabled={saving || uncertain} onClick={onOpenRecipients}>จัดการผู้รับอีเมล</button>
         </div>}
         {draft.notify && <>
-          <fieldset className="reminder-fieldset"><legend>แจ้งเตือนล่วงหน้า <small>เลือกได้หลายรอบ</small></legend><div className="day-options">{[...new Set([30, 15, 7, 1, 0, ...draft.reminderDays])].sort((a, b) => b - a).map(day => <button disabled={saving || uncertain} type="button" key={day} aria-pressed={draft.reminderDays.includes(day)} className={`day-chip ${draft.reminderDays.includes(day) ? 'selected' : ''}`} onClick={() => toggle('reminderDays', day)}>{draft.reminderDays.includes(day) && <Icon icon={Check} size={14} />}{day === 0 ? 'วันครบกำหนด' : `${day} วัน`}</button>)}</div><div className="custom-day"><input disabled={saving || uncertain} aria-label="จำนวนวันแจ้งเตือนเอง" type="number" min="0" step="1" placeholder="กำหนดจำนวนวันเอง" value={extraDay} onChange={e => { if (!saving && !uncertain) { setExtraDay(e.target.value); setError(''); } }} /><button disabled={saving || uncertain} type="button" className="button secondary small" onClick={addDay}><Icon icon={Plus} size={16} />เพิ่ม</button></div></fieldset>
+          <fieldset className="reminder-fieldset"><legend>แจ้งเตือนล่วงหน้า <small>เลือกได้หลายรอบ</small></legend><div className="day-options">{[...new Set([30, 15, 7, 1, 0, ...draft.reminderDays])].sort((a, b) => b - a).map(day => <button disabled={saving || uncertain} type="button" key={day} aria-pressed={draft.reminderDays.includes(day)} className={`day-chip ${draft.reminderDays.includes(day) ? 'selected' : ''}`} onClick={() => toggle('reminderDays', day)}>{draft.reminderDays.includes(day) && <Icon icon={Check} size={14} />}{day === 0 ? 'วันครบกำหนด' : `${day} วัน`}</button>)}</div><div className="custom-day"><input disabled={saving || uncertain} aria-label="จำนวนวันแจ้งเตือนเอง" type="number" min="0" step="1" placeholder="กำหนดจำนวนวันเอง" value={extraDay} onChange={e => { if (!saving && !uncertain) { setExtraDay(e.target.value); setError(''); } }} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addDay(); } }} /><button disabled={saving || uncertain} type="button" className="button secondary small" onClick={addDay}><Icon icon={Plus} size={16} />เพิ่ม</button></div></fieldset>
           {recipientOptions.length > 0 &&
-          <fieldset className="recipient-fieldset"><legend>ผู้รับแจ้งเตือน </legend><div className="recipient-options">{recipientOptions.map((person, index) => <label className={`recipient-option ${draft.recipientIds.includes(person.id) ? 'selected' : ''}`} key={person.id}><input disabled={saving || uncertain || ((person.active === false || (IS_LIVE && !person.emailConfigured)) && !draft.recipientIds.includes(person.id))} type="checkbox" checked={draft.recipientIds.includes(person.id)} onChange={() => toggle('recipientIds', person.id)} /><span className={`avatar person-${index}`}>{person.name.slice(0,1)}</span><span>{person.name}<small>{person.active === false ? 'ปิดใช้งาน • ยกเลิกการเลือกได้' : IS_LIVE && !person.emailConfigured ? 'ต้องตั้งค่าอีเมลก่อน' : 'พร้อมรับอีเมล'}</small></span></label>)}</div></fieldset>
+          <fieldset className="recipient-fieldset"><legend>ผู้รับแจ้งเตือน </legend><div className="recipient-options">{recipientOptions.map((person, index) => <label className={`recipient-option ${draft.recipientIds.includes(person.id) ? 'selected' : ''}`} key={person.id}><input disabled={saving || uncertain || ((person.active === false || (IS_LIVE && !person.emailConfigured)) && !draft.recipientIds.includes(person.id))} type="checkbox" checked={draft.recipientIds.includes(person.id)} onChange={() => toggle('recipientIds', person.id)} /><span className={`avatar person-${index}`} aria-hidden="true">{person.name.slice(0,1)}</span><span>{person.name}<small>{person.active === false ? 'ปิดใช้งาน • ยกเลิกการเลือกได้' : IS_LIVE && !person.emailConfigured ? 'ต้องตั้งค่าอีเมลก่อน' : 'พร้อมรับอีเมล'}</small></span></label>)}</div></fieldset>
           }
           <div className="message-preview" aria-live="polite"><Icon icon={Bell} size={18} /><p>{reminderSummary || 'ยังไม่ได้เลือกรอบเตือน'} · {readyRecipientCount ? `ผู้รับ ${readyRecipientCount} คน` : 'ยังไม่ได้เลือกผู้รับ'}</p></div>
         </>}
         </>}
       </div>
-      <div className="dialog-footer record-footer">{error && <div ref={errorRef} tabIndex={-1} role="alert" className="form-error"><Icon icon={TriangleAlert} size={18} />{error}{['CONFLICT', 'NOT_FOUND'].includes(errorCode) && <button type="button" className="text-button" onClick={onReload}>โหลดล่าสุดและทิ้งฉบับร่าง</button>}</div>}<div className="footer-actions"><button type="button" className="button secondary" disabled={saving} onClick={() => setCloseConfirm(true)}>ยกเลิก</button><button type="submit" disabled={saving} aria-busy={saving || undefined} className="button primary"><Icon icon={Check} size={18} />{saving ? 'กำลังบันทึก…' : uncertain ? 'ลองส่งคำขอเดิมอีกครั้ง' : IS_LIVE ? 'บันทึก' : 'บันทึกตัวอย่าง'}</button></div></div>
+      <div className="dialog-footer record-footer">{error && <div ref={errorRef} tabIndex={-1} role="alert" className="form-error"><Icon icon={TriangleAlert} size={18} />{error}{['CONFLICT', 'NOT_FOUND'].includes(errorCode) && <button type="button" className="text-button" onClick={onReload}>โหลดล่าสุดและทิ้งฉบับร่าง</button>}</div>}<div className="footer-actions"><button type="button" className="button secondary" disabled={saving} onClick={requestClose}>ยกเลิก</button><button type="submit" disabled={saving} aria-busy={saving || undefined} className="button primary"><Icon icon={Check} size={18} />{saving ? 'กำลังบันทึก…' : uncertain ? 'ลองส่งคำขอเดิมอีกครั้ง' : IS_LIVE ? 'บันทึก' : 'บันทึกตัวอย่าง'}</button></div></div>
     </form>
-    {renewConfirm && <Confirmation titleId="renew-confirm-title" busy={saving} onCancel={() => setRenewConfirm(false)}><h2 id="renew-confirm-title">ยืนยันการต่ออายุ</h2><p>ระบบจะปิดรอบเดิมของ “{formatDocumentTitle(record)}” และสร้างรอบใหม่ตามวันที่ที่ระบุ ต้องการดำเนินการต่อหรือไม่</p><div className="footer-actions"><button type="button" autoFocus className="button secondary" disabled={saving} onClick={() => setRenewConfirm(false)}>กลับไปตรวจสอบ</button><button type="button" className="button primary" disabled={saving} onClick={() => { setRenewConfirm(false); submit({ preventDefault() {} }); }}>ยืนยันต่ออายุ</button></div></Confirmation>}
-    {closeConfirm && <Confirmation titleId="close-title" busy={saving} onCancel={() => setCloseConfirm(false)}><h2 id="close-title">ออกจากฟอร์มหรือไม่</h2><p>{uncertain ? 'ยังไม่ทราบผลการบันทึก หากออกจากฟอร์ม ระบบจะโหลดข้อมูลล่าสุดเพื่อยืนยันสถานะ' : 'ข้อมูลที่ยังไม่บันทึกจะหายไป'}</p><div className="footer-actions"><button autoFocus className="button secondary" onClick={() => setCloseConfirm(false)}>กลับไปแก้ไข</button><button className="button primary" onClick={() => { if (uncertain) onReload(); onClose(); }}>ออกจากฟอร์ม</button></div></Confirmation>}
+    {renewConfirm && <Confirmation titleId="renew-confirm-title" busy={saving} onCancel={() => setRenewConfirm(false)}><h2 id="renew-confirm-title">ยืนยันการต่ออายุ</h2><p>ระบบจะปิดรอบเดิมของ “{formatDocumentTitle(record)}” และสร้างรอบใหม่ตามวันที่ที่ระบุ ต้องการดำเนินการต่อหรือไม่</p><div className="footer-actions"><button type="button" data-autofocus autoFocus className="button secondary" disabled={saving} onClick={() => setRenewConfirm(false)}>กลับไปตรวจสอบ</button><button type="button" className="button primary" disabled={saving} onClick={() => { setRenewConfirm(false); submit({ preventDefault() {} }); }}>ยืนยันต่ออายุ</button></div></Confirmation>}
+    {closeConfirm && <Confirmation titleId="close-title" busy={saving} onCancel={() => setCloseConfirm(false)}><h2 id="close-title">ออกจากฟอร์มหรือไม่</h2><p>{uncertain ? 'ยังไม่ทราบผลการบันทึก หากออกจากฟอร์ม ระบบจะโหลดข้อมูลล่าสุดเพื่อยืนยันสถานะ' : 'ข้อมูลที่ยังไม่บันทึกจะหายไป'}</p><div className="footer-actions"><button type="button" data-autofocus autoFocus className="button secondary" onClick={() => setCloseConfirm(false)}>กลับไปแก้ไข</button><button type="button" className="button primary" onClick={() => { if (uncertain) onReload(); onClose(); }}>ออกจากฟอร์ม</button></div></Confirmation>}
   </dialog>;
 }
 
@@ -263,7 +300,7 @@ function RenewButton({ record, onRenew, prominent = false }) {
     onClick={() => onRenew(record)}><Icon icon={RotateCcw} size={15} />ต่ออายุ</button>;
 }
 
-function RecordActions({ record, onEdit, onCloseRecord, onRenew, onHistory }) {
+function RecordActions({ record, onEdit, onCloseRecord, onRenew, onHistory, prominent = false }) {
   const { readOnly } = useContext(DataContext);
   const menuRef = useRef(null);
   const [open, setOpen] = useState(false);
@@ -296,7 +333,7 @@ function RecordActions({ record, onEdit, onCloseRecord, onRenew, onHistory }) {
     setOpen(isOpen);
   }
   return <div className="record-actions">
-    {!readOnly && record.expiryMode !== 'undated' && <RenewButton record={record} onRenew={onRenew} />}
+    {!readOnly && record.expiryMode !== 'undated' && <RenewButton record={record} onRenew={onRenew} prominent={prominent} />}
     <details ref={menuRef} className={`record-menu ${dropUp ? 'drop-up' : ''}`}
       onToggle={handleToggle}
       onKeyDown={event => {
@@ -319,20 +356,29 @@ function RecordActions({ record, onEdit, onCloseRecord, onRenew, onHistory }) {
 }
 
 function RecordIdentity({ record }) {
+  const hasMeta = Boolean(record.documentNumber || record.attachment || record.documentType || record.location || formatBudget(record.budget));
   return <div className="record-identity-inner">
     <strong className="record-title"><DocumentTitle record={record} /></strong>
     <small className="record-detail-text">{record.detail}</small>
-    {(record.documentNumber || record.attachment) && <div className="record-meta-row">
+    {hasMeta && <div className="record-meta-row">
       {record.documentNumber && <span className="doc-number-chip"><Icon icon={Hash} size={12} />{record.documentNumber}</span>}
+      <RecordExtraMeta record={record} />
       <AttachmentButton record={record} />
     </div>}
   </div>;
 }
 
 function ReminderText({ record }) {
-  return <span className={`reminder-text ${record.notify ? 'active' : ''}`}><Icon icon={Bell} size={14} />
-    {record.notify ? record.reminderDays.map(day => day === 0 ? 'วันครบกำหนด' : `ก่อน ${day} วัน`).join(', ') : 'ปิดแจ้งเตือน'}
-  </span>;
+  const { recipients = [], recipientSettings = [] } = useContext(DataContext);
+  const directory = new Map((IS_LIVE ? recipientSettings : recipients).map(person => [person.id, person.name]));
+  const names = (record.recipientIds || []).map(id => directory.get(id)).filter(Boolean);
+  const recipientSummary = names.length > 2 ? `${names.slice(0, 2).join(', ')} และอีก ${names.length - 2} คน` : names.join(', ');
+  return <div className="reminder-cell">
+    <span className={`reminder-text ${record.notify ? 'active' : ''}`}><Icon icon={Bell} size={14} />
+      {record.notify ? record.reminderDays.map(day => day === 0 ? 'วันครบกำหนด' : `ก่อน ${day} วัน`).join(', ') : 'ปิดแจ้งเตือน'}
+    </span>
+    {record.notify && recipientSummary && <small className="reminder-recipients"><Icon icon={UserRound} size={12} />{recipientSummary}</small>}
+  </div>;
 }
 
 function Records({ records, filtered, onClearFilters, onAdd, ...actions }) {
@@ -364,6 +410,7 @@ function Records({ records, filtered, onClearFilters, onAdd, ...actions }) {
       <div className="record-card-chips">
         <span className="meta-chip"><Icon icon={Building2} size={12} />{record.branch}</span>
         {record.documentNumber && <span className="doc-number-chip"><Icon icon={Hash} size={12} />{record.documentNumber}</span>}
+        <RecordExtraMeta record={record} />
         {record.startDate && <span className="meta-chip subtle">เริ่ม {formatDate(record.startDate)}</span>}
       </div>
       {record.expiryMode !== 'undated' && <div className="record-deadline"><strong>หมดอายุ {deadlineLabel(record)}</strong><Remaining record={record} /></div>}
@@ -378,7 +425,223 @@ function Records({ records, filtered, onClearFilters, onAdd, ...actions }) {
   </>;
 }
 
-function UrgentDocuments({ records, branch, count, onRenew, onAdd, onView }) {
+function formatCompactBudget(amount) {
+  if (!amount) return '—';
+  if (amount >= 1000000) return `฿${(amount / 1000000).toFixed(amount % 1000000 === 0 ? 0 : 1)}M`;
+  if (amount >= 10000) return `฿${(amount / 1000).toFixed(amount % 1000 === 0 ? 0 : 1)}k`;
+  return `฿${formatBudget(amount)}`;
+}
+
+function SilentRiskBanner({ risks, onInspect }) {
+  if (!risks.total) return null;
+  return <section className="risk-banner" aria-label="จุดเสี่ยงการแจ้งเตือน">
+    <div className="risk-banner-head">
+      <span className="risk-banner-icon"><Icon icon={BellOff} size={18} /></span>
+      <div>
+        <strong>พบจุดเสี่ยงการแจ้งเตือน {risks.total} รายการ</strong>
+        <p>เอกสารที่มีวันหมดอายุเหล่านี้อาจไม่ได้รับอีเมลแจ้งเตือนอัตโนมัติ</p>
+      </div>
+    </div>
+    <div className="risk-banner-actions">
+      {risks.notifyOff > 0 && <button type="button" className="risk-pill" onClick={() => onInspect('notify_off')}>
+        <span>ปิดแจ้งเตือนอีเมล</span><strong>{risks.notifyOff}</strong><Icon icon={ArrowRight} size={14} />
+      </button>}
+      {risks.recipientIssue > 0 && <button type="button" className="risk-pill danger" onClick={() => onInspect('recipient_issue')}>
+        <span>ผู้รับไม่พร้อมรับอีเมล</span><strong>{risks.recipientIssue}</strong><Icon icon={ArrowRight} size={14} />
+      </button>}
+    </div>
+  </section>;
+}
+
+function BudgetSummaryCard({ budgets }) {
+  return <section className="panel budget-panel" aria-labelledby="budget-summary-title">
+    <div className="panel-heading">
+      <div><h2 id="budget-summary-title">สรุปงบประมาณ</h2><p>ยอดค่าใช้จ่ายจากเอกสารในขอบเขตตัวกรอง</p></div>
+      <span className="soft-icon"><Icon icon={Banknote} size={19} /></span>
+    </div>
+    <div className="budget-metrics">
+      <div className={`budget-metric ${budgets.urgentBudget > 0 ? 'urgent' : ''}`}>
+        <span className="budget-metric-label">งบเตรียมต่ออายุ (เร่งด่วน)</span>
+        <strong className="budget-metric-value">{formatBudget(budgets.urgentBudget) || '0'} <small>บาท</small></strong>
+        <span className="budget-metric-sub">จาก {budgets.urgentBudgetedCount} รายการที่หมดอายุ/ใกล้หมดอายุ</span>
+      </div>
+      <div className="budget-metric">
+        <span className="budget-metric-label">งบประมาณรวมทั้งหมด</span>
+        <strong className="budget-metric-value">{formatBudget(budgets.totalBudget) || '0'} <small>บาท</small></strong>
+        <span className="budget-metric-sub">ระบุงบแล้ว {budgets.budgetedCount} จาก {budgets.totalRecords} รายการ</span>
+      </div>
+    </div>
+  </section>;
+}
+
+function ExpiryTimeline({ buckets, months, onChangeMonths, onSelectMonth }) {
+  const maxCount = Math.max(...buckets.map(item => item.count), 1);
+  const totalCount = buckets.reduce((sum, item) => sum + item.count, 0);
+  const totalBudget = Math.round(buckets.reduce((sum, item) => sum + item.budget, 0) * 100) / 100;
+  return <section className="panel timeline-panel" aria-labelledby="timeline-title">
+    <div className="panel-heading">
+      <div>
+        <h2 id="timeline-title">แนวโน้มหมดอายุรายเดือน</h2>
+        <p>วางแผนโหลดงานและงบต่ออายุล่วงหน้า · คลิกเดือนเพื่อดูรายการ</p>
+      </div>
+      <div className="timeline-toggle" role="group" aria-label="ช่วงเดือนที่แสดง">
+        <button type="button" aria-pressed={months === 3} className={`timeline-toggle-btn ${months === 3 ? 'active' : ''}`} onClick={() => onChangeMonths(3)}>3 เดือน</button>
+        <button type="button" aria-pressed={months === 6} className={`timeline-toggle-btn ${months === 6 ? 'active' : ''}`} onClick={() => onChangeMonths(6)}>6 เดือน</button>
+      </div>
+    </div>
+    <div className="timeline-chart" style={{ '--timeline-cols': buckets.length }}>
+      {buckets.map(item => <button
+        key={item.key}
+        type="button"
+        disabled={item.count === 0}
+        className={`timeline-col ${item.count === 0 ? 'empty' : item.urgentCount > 0 ? 'urgent' : 'normal'}`}
+        aria-label={`${item.label} · ${item.count} รายการ${item.budget > 0 ? ` · งบประมาณ ${formatBudget(item.budget)} บาท` : ''}`}
+        onClick={() => onSelectMonth(item.key)}
+      >
+        <span className="timeline-count">{item.count}</span>
+        <span className="timeline-bar-track">
+          <span className="timeline-bar-fill" style={{ height: item.count ? `${Math.max(16, (item.count / maxCount) * 100)}%` : '0%' }} />
+        </span>
+        <span className="timeline-month">{item.shortLabel}</span>
+        <span className="timeline-budget">{formatCompactBudget(item.budget)}</span>
+      </button>)}
+    </div>
+    <div className="timeline-footer">
+      <span>รวม {totalCount} รายการใน {months} เดือนข้างหน้า</span>
+      {totalBudget > 0 && <strong>งบรวม {formatBudget(totalBudget)} บาท</strong>}
+    </div>
+  </section>;
+}
+
+function NotificationHealthCard({ today, notificationHour, health, isOwner }) {
+  const scheduleWindow = notificationHour === 10 ? '10:00–11:00' : '08:00–09:00';
+  const attentionCount = (health?.needsReview || 0) + (health?.needsFix || 0);
+  const statusInfo = !IS_LIVE
+    ? { tone: 'slate', label: 'โหมดทดลอง' }
+    : !health || !health.available
+      ? { tone: 'red', label: 'อ่านคิวไม่ได้' }
+      : attentionCount > 0
+        ? { tone: 'red', label: `ต้องตรวจสอบ ${attentionCount} งาน` }
+        : !health.triggerConfigured
+          ? { tone: 'amber', label: 'ยังไม่เปิด Trigger' }
+          : health.runState === 'finished'
+            ? { tone: 'green', label: 'ตรวจรอบวันนี้แล้ว' }
+            : health.runState === 'in_progress'
+              ? { tone: 'blue', label: 'กำลังส่งรอบวันนี้' }
+              : { tone: 'slate', label: 'รอถึงรอบเช้า' };
+  const toneClass = statusInfo.tone === 'red' ? 'health-alert' : statusInfo.tone === 'amber' ? 'health-warn' : '';
+  return <section className={`schedule-strip ${toneClass}`} aria-labelledby="notification-health-title">
+    <div className="schedule-head">
+      <span className="schedule-icon"><Icon icon={statusInfo.tone === 'red' ? TriangleAlert : CalendarDays} size={19} /></span>
+      <div className="schedule-head-text">
+        <strong id="notification-health-title">สุขภาพการแจ้งเตือนอีเมล</strong>
+        <p>{IS_LIVE ? 'วันที่ปัจจุบัน' : 'วันที่อ้างอิงจำลอง'} {formatDate(today)} · เขตเวลาไทย · รอบ {scheduleWindow} น.{IS_LIVE && notificationHour !== 10 && ' · งานค้างส่งต่อภายในวัน'}</p>
+      </div>
+      <span className={`health-badge ${statusInfo.tone}`}>{statusInfo.label}</span>
+    </div>
+    {IS_LIVE && health ? <>
+      {health.available && <div className="health-metrics">
+        <span className="health-chip">ส่งแล้ววันนี้ <strong>{health.sentToday}</strong> ฉบับ</span>
+        {health.pending > 0 && <span className="health-chip">รอส่ง <strong>{health.pending}</strong> ฉบับ</span>}
+        {health.needsReview > 0 && <span className="health-chip danger">needs_review <strong>{health.needsReview}</strong> งาน</span>}
+        {health.needsFix > 0 && <span className="health-chip warn">needs_fix <strong>{health.needsFix}</strong> งาน</span>}
+      </div>}
+      {(!health.available || attentionCount > 0) && <p className="health-guidance" role="alert">
+        {!health.available
+          ? (isOwner ? 'ไม่สามารถอ่านแท็บ NotificationJobs ได้ กรุณาตรวจโครงสร้างตารางใน Google Sheets' : 'ไม่สามารถอ่านสถานะคิวแจ้งเตือนได้ กรุณาแจ้งเจ้าของชีตตรวจสอบ')
+          : (isOwner ? 'มีงานส่งอีเมลค้าง — เปิด Apps Script Editor แล้วรัน reviewNotificationJobs_() เพื่อตรวจและส่งใหม่' : 'มีงานส่งอีเมลที่ต้องตรวจสอบ กรุณาแจ้งเจ้าของชีตดูแลคิวแจ้งเตือน')}
+      </p>}
+      {health.available && attentionCount === 0 && !health.triggerConfigured && <p className="health-guidance warn" role="status">
+        {isOwner ? 'ยังไม่ได้ติดตั้ง Trigger รายวัน — รัน setupDocDueTrigger() ใน Apps Script Editor' : 'ยังไม่ได้เปิด Trigger แจ้งเตือนรายวัน กรุณาแจ้งเจ้าของชีตตั้งค่า'}
+      </p>}
+    </> : <p className="health-demo-note">ยังไม่เปิดแจ้งเตือนจริง · สถานะจาก NotificationJobs จะแสดงอัตโนมัติเมื่อเชื่อมต่อ Google Sheets</p>}
+  </section>;
+}
+
+const STORAGE_TABLE_LABELS = {
+  Documents: 'เอกสาร',
+  AuditLog: 'AuditLog',
+  NotificationJobs: 'คิวแจ้งเตือน',
+  NotificationAttempts: 'ประวัติส่งเมล',
+  DocumentPayloadParts: 'PayloadParts',
+};
+
+function StorageHealthCard({ storage, isOwner }) {
+  const limit = storage?.limit || 10000;
+  const warnPercent = storage?.warnPercent || 75;
+  const alertPercent = storage?.alertPercent || 90;
+  const maxPercent = storage?.maxPercent || 0;
+  const maxTable = STORAGE_TABLE_LABELS[storage?.maxTable] || storage?.maxTable || 'Documents';
+  const archive = storage?.autoArchive;
+  const archiveError = archive?.lastStatus === 'error';
+  const statusInfo = !IS_LIVE
+    ? { tone: 'slate', label: 'โหมดทดลอง' }
+    : !storage || !storage.available
+      ? { tone: 'red', label: 'อ่านความจุไม่ได้' }
+      : maxPercent >= alertPercent
+        ? { tone: 'red', label: `ใกล้เต็ม ${maxPercent}%` }
+        : archiveError
+          ? { tone: 'amber', label: 'Archive ขัดข้อง' }
+          : maxPercent >= warnPercent
+            ? { tone: 'amber', label: `เร่งย้ายอัตโนมัติ ${maxPercent}%` }
+            : { tone: 'green', label: `พื้นที่ปกติ ${maxPercent}%` };
+  const toneClass = statusInfo.tone === 'red' ? 'health-alert' : statusInfo.tone === 'amber' ? 'health-warn' : '';
+  const tables = storage?.tables || {};
+  const visibleTables = [
+    { key: 'Documents', label: 'เอกสาร', always: true },
+    { key: 'AuditLog', label: 'AuditLog', always: true },
+    { key: 'NotificationJobs', label: 'คิวแจ้งเตือน', always: true },
+    { key: 'NotificationAttempts', label: 'ประวัติส่งเมล', always: false },
+    { key: 'DocumentPayloadParts', label: 'PayloadParts', always: false },
+  ].filter(item => item.always || (tables[item.key]?.used || 0) > 0);
+  const archiveDay = archive?.lastCheckedDay || (archive?.lastRunAt ? archive.lastRunAt.slice(0, 10) : '');
+  const archiveNote = archive?.lastStatus === 'archived' && archive.lastArchivedTotal > 0
+    ? `ย้ายล่าสุด ${archive.lastArchivedTotal.toLocaleString('th-TH')} แถว${archive.lastArchiveName ? ` → ${archive.lastArchiveName}` : ''}${archiveDay ? ` (${formatDate(archiveDay)})` : ''}${archive.remaining > 0 ? ` · เหลือรออีก ${archive.remaining.toLocaleString('th-TH')} แถว` : ''}`
+    : archive?.lastStatus === 'deferred'
+      ? 'รอบล่าสุดเลื่อนชั่วคราวเพราะชีตกำลังถูกใช้งาน จะตรวจซ้ำอัตโนมัติรอบถัดไป'
+      : archiveDay
+        ? `ตรวจ Auto-Archive ล่าสุด ${formatDate(archiveDay)} · ยังไม่มีแถวเก่าเกินกำหนด`
+        : 'รอตรวจ Auto-Archive อัตโนมัติหลังรอบแจ้งเตือนเช้าวันนี้';
+  return <section className={`schedule-strip ${toneClass}`} aria-labelledby="storage-health-title">
+    <div className="schedule-head">
+      <span className="schedule-icon"><Icon icon={statusInfo.tone === 'red' ? TriangleAlert : Database} size={19} /></span>
+      <div className="schedule-head-text">
+        <strong id="storage-health-title">พื้นที่ชีตและ Auto-Archive</strong>
+        <p>{IS_LIVE
+          ? `เก็บ Log ในชีตหลัก ${archive?.retentionDays || 365} วัน · ย้ายอัตโนมัติรายปี (เร่งย้ายที่ ${archive?.pressurePercent || 75}%)`
+          : 'Auto-Archive ย้าย Log เก่าไปไฟล์สำรองรายปีอัตโนมัติเมื่อเชื่อมต่อ Google Sheets'}</p>
+      </div>
+      <span className={`health-badge ${statusInfo.tone}`}>{statusInfo.label}</span>
+    </div>
+    {IS_LIVE && storage && storage.available ? <>
+      <div className="storage-meter" role="progressbar" aria-label={`การใช้งานพื้นที่สูงสุด ${maxTable}`} aria-valuenow={maxPercent} aria-valuemin={0} aria-valuemax={100}>
+        <span className={`storage-bar ${statusInfo.tone}`} style={{ width: `${Math.max(maxPercent, maxPercent > 0 ? 2 : 0)}%` }} />
+      </div>
+      <div className="health-metrics">
+        {visibleTables.map(item => {
+          const info = tables[item.key] || { used: 0, limit, percent: 0 };
+          const chipTone = info.percent >= alertPercent ? 'danger' : info.percent >= warnPercent ? 'warn' : '';
+          return <span key={item.key} className={`health-chip ${chipTone}`}>{item.label} <strong>{info.used.toLocaleString('th-TH')}</strong>/{info.limit.toLocaleString('th-TH')}</span>;
+        })}
+      </div>
+      <p className="storage-meta">{archiveNote}</p>
+      {archiveError && <p className="health-guidance warn" role="alert">
+        {isOwner
+          ? `Auto-Archive รอบล่าสุดขัดข้อง (${archive.lastErrorCode || 'ARCHIVE_FAILED'}) · ชีตหลักไม่ถูกลบ เปิด Apps Script Editor รัน archiveOldLogs_() เพื่อตรวจสอบ`
+          : 'ระบบ Auto-Archive รอบล่าสุดขัดข้อง (ข้อมูลหลักปลอดภัย) กรุณาแจ้งเจ้าของชีตตรวจสอบ'}
+      </p>}
+      {!archiveError && maxPercent >= alertPercent && <p className="health-guidance" role="alert">
+        {isOwner
+          ? `แท็บ${maxTable}ใช้พื้นที่แล้ว ${maxPercent}% — เปิด Apps Script Editor รัน archiveOldLogs_() เพื่อเร่งย้าย Log เก่า`
+          : `พื้นที่แท็บ${maxTable}ใกล้เต็ม (${maxPercent}%) กรุณาแจ้งเจ้าของชีตตรวจสอบ`}
+      </p>}
+    </> : !IS_LIVE ? <p className="health-demo-note">เพดาน 10,000 แถว/แท็บ · ระบบจะย้าย NotificationJobs, NotificationAttempts และ AuditLog เก่าออกให้อัตโนมัติ</p> : <p className="health-guidance" role="alert">
+      {isOwner ? 'ไม่สามารถอ่านความจุของชีตได้ กรุณาตรวจโครงสร้างตารางใน Google Sheets' : 'ไม่สามารถอ่านสถานะพื้นที่ชีตได้ กรุณาแจ้งเจ้าของชีตตรวจสอบ'}
+    </p>}
+  </section>;
+}
+
+function UrgentDocuments({ records, branch, count, filtered = false, hasAnyRecords = false, onRenew, onEdit, onCloseRecord, onHistory, onAdd, onView, onClearFilters }) {
   const { readOnly, today } = useContext(DataContext);
   return <section className="panel urgent-panel" aria-labelledby="urgent-title">
     <div className="panel-heading">
@@ -386,7 +649,7 @@ function UrgentDocuments({ records, branch, count, onRenew, onAdd, onView }) {
         <h2 id="urgent-title">เอกสารที่ต้องจัดการ <span className="number-pill">{records.length}</span></h2>
         <p>รายการที่หมดอายุแล้วและใกล้ครบกำหนดที่ควรเร่งดำเนินการ</p>
       </div>
-      {count > 0 && <button className="text-button urgent-view" onClick={onView}>ดูทั้งหมด <Icon icon={ArrowRight} size={15} /></button>}
+      {records.length > 0 && <button type="button" className="text-button urgent-view" onClick={onView}>ดูทั้งหมด <Icon icon={ArrowRight} size={15} /></button>}
     </div>
     {records.length ? <><ul className="urgent-list">{records.slice(0, 5).map(record => <li className={`urgent-item ${getStatus(record, today)}`} key={record.id}>
       <div className="urgent-detail">
@@ -395,16 +658,18 @@ function UrgentDocuments({ records, branch, count, onRenew, onAdd, onView }) {
           <span className="meta-chip"><Icon icon={Building2} size={12} />{record.branch}</span>
           <span>หมดอายุ {formatDate(record.endDate)}</span>
           {record.documentNumber && <span className="doc-number-chip"><Icon icon={Hash} size={11} />{record.documentNumber}</span>}
+          <AttachmentButton record={record} />
         </div>
       </div>
       <div className="urgent-right">
         <Remaining record={record} />
-        {!readOnly && <RenewButton record={record} onRenew={onRenew} prominent />}
+        <RecordActions prominent record={record} onRenew={onRenew} onEdit={onEdit} onCloseRecord={onCloseRecord} onHistory={onHistory} />
       </div>
     </li>)}</ul>{records.length > 5 && <p className="urgent-more">แสดง 5 จาก {records.length} รายการเร่งด่วน</p>}</> : <div className="urgent-empty">
       <span className="empty-state-icon success"><Icon icon={count ? CircleCheck : Inbox} size={26} /></span>
-      <p>{count ? (branch ? `ไม่มีเอกสารเร่งด่วนในสาขา${branch}` : 'ไม่มีเอกสารเร่งด่วนในขณะนี้') : `ยังไม่มีเอกสารที่ติดตาม${branch ? `ในสาขา${branch}` : ''}`}</p>
-      {!count && !readOnly && <button className="button primary" onClick={onAdd}><Icon icon={Plus} size={16} />เพิ่มเอกสาร</button>}
+      <p>{count ? (branch ? `ไม่มีเอกสารเร่งด่วนในสาขา${branch}` : 'ไม่มีเอกสารเร่งด่วนในขณะนี้') : filtered && hasAnyRecords ? 'ไม่พบเอกสารตามตัวกรองที่เลือก' : `ยังไม่มีเอกสารที่ติดตาม${branch ? `ในสาขา${branch}` : ''}`}</p>
+      {filtered && hasAnyRecords && !count && onClearFilters && <button type="button" className="button secondary" onClick={onClearFilters}>ล้างตัวกรอง</button>}
+      {!count && !(filtered && hasAnyRecords) && !readOnly && <button type="button" className="button primary" onClick={onAdd}><Icon icon={Plus} size={16} />เพิ่มเอกสาร</button>}
     </div>}
   </section>;
 }
@@ -423,7 +688,12 @@ function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [records, setRecords] = useState([]);
   const [branch, setBranch] = useState('');
+  const [year, setYear] = useState('');
+  const [documentType, setDocumentType] = useState('');
   const [status, setStatus] = useState('');
+  const [risk, setRisk] = useState('');
+  const [expiryMonth, setExpiryMonth] = useState('');
+  const [timelineMonths, setTimelineMonths] = useState(6);
   const [search, setSearch] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -431,10 +701,11 @@ function App() {
   const [showDates, setShowDates] = useState(false);
   const [form, setForm] = useState(null);
   const [historyTarget, setHistoryTarget] = useState(null);
-  const [toast, setToast] = useState('');
+  const [toast, setToast] = useState(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [recipientsOpen, setRecipientsOpen] = useState(false);
   const [closeTarget, setCloseTarget] = useState(null);
+  const [closeNote, setCloseNote] = useState('');
   const [closeError, setCloseError] = useState('');
   const [closeErrorCode, setCloseErrorCode] = useState('');
   const [closeUncertain, setCloseUncertain] = useState(false);
@@ -466,6 +737,17 @@ function App() {
     return () => mobile.removeEventListener('change', onResize);
   }, []);
   useEffect(() => {
+    if (!menuOpen) return;
+    const onKeyDown = event => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeMenu();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [menuOpen]);
+  useEffect(() => {
     let active = true;
     setConnectionError('');
     if (hasBootstrap.current) setRefreshing(true);
@@ -476,14 +758,14 @@ function App() {
       setRecords(data.records);
     }).catch(error => {
       if (!active) return;
-      if (hasBootstrap.current) setToast(error.message);
+      if (hasBootstrap.current) setToast({ type: 'error', message: error.message });
       else setConnectionError(error.message);
     }).finally(() => {
       if (active) setRefreshing(false);
     });
     return () => { active = false; };
   }, [loadAttempt]);
-  useEffect(() => { if (toast) { const timer = setTimeout(() => setToast(''), 4500); return () => clearTimeout(timer); } }, [toast]);
+  useEffect(() => { if (toast) { const timer = setTimeout(() => setToast(null), 4500); return () => clearTimeout(timer); } }, [toast]);
   const serverTime = bootstrap?.serverTime;
   const serverDay = bootstrap?.today;
   useEffect(() => {
@@ -545,16 +827,29 @@ function App() {
     if (menuOpen) closeMenu(focusHeading);
     else focusHeading();
   }
-  function clearFilters() { setStatus(''); setSearch(''); setFrom(''); setTo(''); setSort('asc'); setShowDates(false); }
+  function clearFilters() { setStatus(''); setRisk(''); setExpiryMonth(''); setSearch(''); setFrom(''); setTo(''); setSort('asc'); setShowDates(false); }
   function showActiveRecords() { setShowArchived(false); setArchiveInput(''); setArchiveRequest({ search: '', offset: 0 }); }
-  function goRecords(nextStatus = '') { clearFilters(); setStatus(nextStatus); showActiveRecords(); navigate('records'); }
+  function goRecordsWith({ status: nextStatus = '', risk: nextRisk = '', expiryMonth: nextMonth = '' } = {}, keepDashboardFilters = false) {
+    clearFilters();
+    if (!keepDashboardFilters) { setYear(''); setDocumentType(''); }
+    setStatus(nextStatus); setRisk(nextRisk); setExpiryMonth(nextMonth);
+    showActiveRecords(); navigate('records');
+  }
+  function goRecords(nextStatus = '', keepDashboardFilters = false) {
+    goRecordsWith({ status: nextStatus }, keepDashboardFilters);
+  }
+  function clearDashboardFilters() { setBranch(''); setYear(''); setDocumentType(''); }
+  function clearRecordFilters() { setBranch(''); setYear(''); setDocumentType(''); clearFilters(); }
+  function openCloseRecord(record) {
+    closeRequest.current = null; setCloseUncertain(false); setCloseNote(''); setCloseError(''); setCloseErrorCode(''); setCloseTarget(record);
+  }
   function addRecord() { setForm({ record: null, branch }); }
   function openRenewal(record) { setForm({ record, renewing: true }); }
   async function saveRecord(draft, request) {
     if (IS_LIVE) {
       const data = await saveDocument(request);
       setBootstrap(data); setRecords(data.records); setForm(null);
-      setToast(draft.id ? 'บันทึกการแก้ไขแล้ว' : 'เพิ่มรายการแล้ว');
+      setToast({ type: 'success', message: draft.id ? 'บันทึกการแก้ไขแล้ว' : 'เพิ่มรายการแล้ว' });
       return;
     }
     const change = request.attachment;
@@ -564,47 +859,72 @@ function App() {
       demoFile: change.action === 'remove' ? null : change.file,
     } : draft;
     setRecords(current => saved.id ? current.map(item => item.id === saved.id ? saved : item) : [...current, { ...saved, id: crypto.randomUUID() }]);
-    setForm(null); setToast(draft.id ? 'แก้ไขข้อมูลตัวอย่างแล้ว' : 'เพิ่มรายการตัวอย่างแล้ว');
+    setForm(null); setToast({ type: 'success', message: draft.id ? 'แก้ไขข้อมูลตัวอย่างแล้ว' : 'เพิ่มรายการตัวอย่างแล้ว' });
   }
   async function renewRecord(draft, request) {
     if (!IS_LIVE) throw new Error('การต่ออายุใช้ได้กับข้อมูลจริงเท่านั้น');
     const data = await renewDocument(request);
-    setBootstrap(data); setRecords(data.records); setForm(null); setHistoryTarget(null); setToast('ต่ออายุเอกสารแล้ว');
+    setBootstrap(data); setRecords(data.records); setForm(null); setHistoryTarget(null); setToast({ type: 'success', message: 'ต่ออายุเอกสารแล้ว' });
   }
   function saveRecipientSettings(data) {
-    setBootstrap(data); setRecords(data.records); setToast('บันทึกผู้รับอีเมลแล้ว');
+    setBootstrap(data); setRecords(data.records); setToast({ type: 'success', message: 'บันทึกผู้รับอีเมลแล้ว' });
   }
   function saveOrRenew(draft, request, renewing) { return renewing ? renewRecord(draft, request) : saveRecord(draft, request); }
   async function closeRecord() {
-    if (!closeTarget || closing || closePending.current) return;
+    if (!closeTarget || !closeNote.trim() || closing || closePending.current) return;
     closePending.current = true;
     setClosing(true); setCloseError(''); setCloseErrorCode('');
     if (IS_LIVE) {
-      if (!closeRequest.current || closeRequest.current.id !== closeTarget.id || closeRequest.current.revision !== closeTarget.revision) closeRequest.current = { requestId: crypto.randomUUID(), id: closeTarget.id, revision: closeTarget.revision };
-      try { const data = await closeDocument(closeRequest.current); setBootstrap(data); setRecords(data.records); setCloseTarget(null); closeRequest.current = null; setCloseUncertain(false); setCloseError(''); setCloseErrorCode(''); setToast('ปิดรายการแล้ว'); }
+      if (!closeRequest.current || closeRequest.current.id !== closeTarget.id || closeRequest.current.revision !== closeTarget.revision || closeRequest.current.closeNote !== closeNote.trim()) {
+        closeRequest.current = { requestId: crypto.randomUUID(), id: closeTarget.id, revision: closeTarget.revision, closeNote: closeNote.trim() };
+      }
+      try { const data = await closeDocument(closeRequest.current); setBootstrap(data); setRecords(data.records); setCloseTarget(null); closeRequest.current = null; setCloseUncertain(false); setCloseError(''); setCloseErrorCode(''); setToast({ type: 'success', message: 'ปิดรายการแล้ว' }); }
       catch (error) { setCloseError(error.message); setCloseErrorCode(error.code || ''); setCloseUncertain(Boolean(error.uncertain)); }
       finally { closePending.current = false; setClosing(false); }
       return;
     }
-    setRecords(current => current.filter(item => item.id !== closeTarget.id)); setCloseTarget(null); closePending.current = false; setClosing(false); setToast('ปิดรายการตัวอย่างแล้ว');
+    setRecords(current => current.filter(item => item.id !== closeTarget.id)); setCloseTarget(null); closePending.current = false; setClosing(false); setToast({ type: 'success', message: 'ปิดรายการตัวอย่างแล้ว' });
   }
   function reloadLatest() { setLoadAttempt(value => value + 1); setForm(null); setCloseTarget(null); closeRequest.current = null; setCloseError(''); setCloseErrorCode(''); setCloseUncertain(false); }
   function refreshData() { setLoadAttempt(value => value + 1); }
-  function resetDemo() { setBranch(''); clearFilters(); refreshData(); }
+  function resetDemo() { clearRecordFilters(); refreshData(); }
   const today = IS_LIVE && displayDay > serverDay ? displayDay : serverDay;
   const { branches: BRANCHES = [], user = {}, readOnly = true } = bootstrap || {};
-  const branchRecords = filterRecords(records, { branch, today });
+  const years = [...new Set(records.map(record => startYear(record.startDate)).filter(value => value !== ''))].sort((a, b) => b - a);
+  const typesByKey = new Map(records.filter(record => documentTypeKey(record.documentType)).map(record => [documentTypeKey(record.documentType), record.documentType]));
+  const documentTypes = [...typesByKey.values()].sort((a, b) => a.localeCompare(b, 'th'));
+  const formDocumentTypes = bootstrap?.documentTypes ?? documentTypes;
+  const readyRecipientIds = new Set(
+    IS_LIVE
+      ? (bootstrap?.recipientSettings || []).filter(person => person.active && person.emailConfigured).map(person => person.id)
+      : (bootstrap?.recipients || []).map(person => person.id)
+  );
+  const sharedFilters = { year, documentType };
+  const scopedWithoutBranch = filterRecords(records, { ...sharedFilters, today });
+  const branchRecords = filterRecords(records, { branch, ...sharedFilters, today });
   const counts = summarize(branchRecords, today);
-  const visibleRecords = filterRecords(records, { branch, status, search, from, to, sort, today });
+  const risks = summarizeRisks(branchRecords, readyRecipientIds);
+  const budgets = summarizeBudgets(branchRecords, today);
+  const timelineBuckets = buildExpiryTimeline(branchRecords, today, timelineMonths);
+  const visibleRecords = filterRecords(records, { branch, ...sharedFilters, status, risk, expiryMonth, readyRecipientIds, search, from, to, sort, today });
   const urgent = branchRecords.filter(record => ['soon', 'expired'].includes(getStatus(record, today)));
-  const hasFilters = Boolean(branch || status || search || from || to);
-  const branchCounts = BRANCHES.filter(item => !branch || item === branch).map(item => ({ name: item, ...summarize(records.filter(record => record.branch === item), today) }));
+  const hasDashboardFilters = Boolean(branch || year || documentType);
+  const hasFilters = Boolean(branch || year || documentType || status || risk || expiryMonth || search || from || to);
+  const branchCounts = BRANCHES.map(item => ({ name: item, ...summarize(scopedWithoutBranch.filter(record => record.branch === item), today) }));
   const cards = [
     { key: 'total', title: 'เอกสารทั้งหมด', icon: Files, tone: 'blue', filter: '' },
     { key: 'normal', title: 'ยังไม่ถึงช่วงเตือน', icon: ShieldCheck, tone: 'green', filter: 'normal' },
     { key: 'soon', title: 'ใกล้หมดอายุ', icon: Clock3, tone: 'amber', filter: 'soon' },
     { key: 'expired', title: 'หมดอายุแล้ว', icon: TriangleAlert, tone: 'red', filter: 'expired' },
+    ...(counts.undated > 0 ? [{ key: 'undated', title: 'ไม่มีวันหมดอายุ', icon: FileText, tone: 'slate', filter: 'undated' }] : []),
   ];
+  const dashboardScope = [
+    year && `ปี พ.ศ. ${year}`,
+    documentType && `ประเภท ${typesByKey.get(documentType) || documentType}`,
+    branch ? `สาขา${branch}` : 'ทุกสาขา',
+  ].filter(Boolean).join(' · ');
+  const branchOptions = <><option value="">ทุกสาขา</option>{BRANCHES.map(item => <option key={item}>{item}</option>)}</>;
+  const addButton = <button disabled={readOnly} className="button primary add-button" onClick={addRecord}><Icon icon={Plus} size={18} />เพิ่มเอกสาร</button>;
   if (!bootstrap) return <div className="connection-page"><span className="brand-icon"><Icon icon={FileText} size={28} /></span><h1>DocDue</h1>{connectionError ? <><h2>ยังโหลดข้อมูลไม่ได้</h2><p role="alert">{connectionError}</p><button className="button primary" onClick={() => setLoadAttempt(value => value + 1)}>ลองโหลดอีกครั้ง</button></> : <><h2>กำลังโหลดข้อมูล…</h2><p role="status">{IS_LIVE ? 'กำลังตรวจสิทธิ์และอ่าน Google Sheets' : 'กำลังเปิดต้นแบบข้อมูลจำลอง'}</p></>}</div>;
   return <DataContext.Provider value={{ ...bootstrap, records, today }}><div className="app-shell" onKeyDown={handleMenuKeys}>
     {menuOpen && <button type="button" className="sidebar-scrim" aria-label="ปิดเมนู" tabIndex={-1} onClick={() => closeMenu()} />}
@@ -613,21 +933,21 @@ function App() {
 
       <div className="nav-label">เมนูหลัก</div>
       <nav aria-label="เมนูหลัก"><button className={`nav-item ${page === 'dashboard' ? 'active' : ''}`} aria-current={page === 'dashboard' ? 'page' : undefined} onClick={() => navigate('dashboard')}><Icon icon={LayoutDashboard} />ภาพรวม{page === 'dashboard' && <span className="nav-active-dot" />}</button><button className={`nav-item ${page === 'records' ? 'active' : ''}`} aria-current={page === 'records' ? 'page' : undefined} onClick={() => goRecords()}><Icon icon={Files} />รายการเอกสาร<span className="nav-count">{records.length}</span></button>{IS_LIVE && !readOnly && <button className="nav-item" onClick={() => openFromSidebar(setRecipientsOpen)}><Icon icon={Send} />ผู้รับอีเมล</button>}</nav>
-      <div className="sidebar-bottom"><button className="help-button" onClick={() => openFromSidebar(setHelpOpen)}><Icon icon={CircleHelp} size={18} />{IS_LIVE ? 'วิธีใช้งาน' : 'เกี่ยวกับต้นแบบ'}<Icon icon={ArrowUpRight} size={15} /></button><div className="profile"><span className="avatar">{user.name?.slice(0, 1).toUpperCase()}</span><div>{user.name}<small>{IS_LIVE ? user.email : "บัญชีตัวอย่าง • ผู้ดูแลระบบ"}</small></div><span className="profile-dot" /></div></div>
+      <div className="sidebar-bottom"><button className="help-button" onClick={() => openFromSidebar(setHelpOpen)}><Icon icon={CircleHelp} size={18} />{IS_LIVE ? 'วิธีใช้งาน' : 'เกี่ยวกับต้นแบบ'}<Icon icon={ArrowUpRight} size={15} /></button><div className="profile"><span className="avatar" aria-hidden="true">{user.name?.slice(0, 1).toUpperCase()}</span><div>{user.name}<small>{IS_LIVE ? user.email : "บัญชีตัวอย่าง • ผู้ดูแลระบบ"}</small></div><span className="profile-dot" /></div></div>
     </aside>
     <div className="main-shell" inert={menuOpen}>
-      <header className="topbar"><div className="breadcrumbs"><button ref={menuToggle} className="icon-button menu-button" aria-controls="main-sidebar" aria-label={menuOpen ? 'ปิดเมนู' : 'เปิดเมนู'} aria-expanded={menuOpen} onClick={() => menuOpen ? closeMenu() : setMenuOpen(true)}><Icon icon={Menu} /></button><span className="breadcrumb-home">พื้นที่ทำงาน</span><Icon icon={ChevronRight} size={14} /><strong>{page === 'dashboard' ? 'ภาพรวม' : 'รายการเอกสาร'}</strong></div><div className="topbar-right"><span className="prototype-pill"><span />{IS_LIVE ? "เชื่อมต่อ Google Sheets" : "ข้อมูลจำลอง"}</span><span className="topbar-divider" /><span className="avatar small-avatar">{user.name?.slice(0, 1).toUpperCase()}</span></div></header>
+      <header className="topbar"><div className="breadcrumbs"><button ref={menuToggle} className="icon-button menu-button" aria-controls="main-sidebar" aria-label={menuOpen ? 'ปิดเมนู' : 'เปิดเมนู'} aria-expanded={menuOpen} onClick={() => menuOpen ? closeMenu() : setMenuOpen(true)}><Icon icon={Menu} /></button><span className="breadcrumb-home">พื้นที่ทำงาน</span><Icon icon={ChevronRight} size={14} /><strong>{page === 'dashboard' ? 'ภาพรวม' : 'รายการเอกสาร'}</strong></div><div className="topbar-right"><span className="prototype-pill"><span />{IS_LIVE ? "เชื่อมต่อ Google Sheets" : "ข้อมูลจำลอง"}</span><span className="topbar-divider" /><span className="avatar small-avatar" aria-hidden="true">{user.name?.slice(0, 1).toUpperCase()}</span></div></header>
       <main>
         <div className="demo-banner"><div><Icon icon={IS_LIVE ? ShieldCheck : FlaskConical} size={17} /><span><strong>{IS_LIVE ? "เชื่อมต่อ Google Sheets" : "โหมดทดลอง"}</strong><span className="demo-description">{IS_LIVE ? ' · บันทึกข้อมูลจริงได้ • ส่งอีเมลจากบัญชีเจ้าของชีต' : ' · ข้อมูลจำลอง ยังไม่เชื่อม Google Sheets หรือส่งอีเมล'}</span></span></div><button type="button" disabled={refreshing} aria-busy={refreshing || undefined} onClick={IS_LIVE ? refreshData : resetDemo}><Icon icon={RotateCcw} size={13} /><span>{refreshing ? 'กำลังโหลด…' : IS_LIVE ? "โหลดข้อมูลใหม่" : "รีเซ็ตตัวอย่าง"}</span></button></div>
         <div className="page-heading">
           <div className="page-title-block">
             <h1 ref={pageHeading} tabIndex={-1}>{page === 'dashboard' ? 'ภาพรวมเอกสาร' : 'รายการเอกสาร'}</h1>
-            <p>{page === 'dashboard' ? `ติดตามสถานะเอกสารทั้งหมด ${counts.total} รายการ${branch ? ` · สาขา${branch}` : ' · ทุกสาขา'}` : showArchived ? 'ค้นหาเอกสารที่ปิดรายการและประวัติย้อนหลัง' : `กำลังติดตาม ${visibleRecords.length} จาก ${counts.total} รายการ${branch ? ` · สาขา${branch}` : ''}`}</p>
+            <p>{page === 'dashboard' ? `ติดตามสถานะเอกสารทั้งหมด ${counts.total} รายการ · ${dashboardScope}` : showArchived ? 'ค้นหาเอกสารที่ปิดรายการและประวัติย้อนหลัง' : `กำลังติดตาม ${visibleRecords.length} จาก ${counts.total} รายการ${branch ? ` · สาขา${branch}` : ''}`}</p>
           </div>
-          <div className="page-actions">
-            {(page === 'dashboard' || !showArchived) && <label className="branch-filter"><Icon icon={Building2} size={16} /><span className="sr-only">กรองสาขา</span><select aria-label="กรองสาขา" value={branch} onChange={event => setBranch(event.target.value)}><option value="">ทุกสาขา</option>{BRANCHES.map(item => <option key={item}>{item}</option>)}</select><Icon icon={ChevronDown} size={14} /></label>}
-            <button disabled={readOnly} className="button primary add-button" onClick={addRecord}><Icon icon={Plus} size={18} />เพิ่มเอกสาร</button>
-          </div>
+          {page === 'records' && <div className="page-actions">
+            {!showArchived && <label className="branch-filter"><Icon icon={Building2} size={16} /><span className="sr-only">กรองสาขา</span><select aria-label="กรองสาขา" value={branch} onChange={event => setBranch(event.target.value)}>{branchOptions}</select><Icon icon={ChevronDown} size={14} /></label>}
+            {addButton}
+          </div>}
         </div>
         {page === 'records' && IS_LIVE && <div className="archive-controls segmented-control" role="group" aria-label="มุมมองรายการเอกสาร">
           <button className="segment-button" aria-pressed={!showArchived} onClick={showActiveRecords}>กำลังติดตาม <span className="segment-count">{records.length}</span></button>
@@ -635,24 +955,38 @@ function App() {
         </div>}
 
         {page === 'dashboard' ? <>
-          <div className="stats-grid">{cards.map(card => <button key={card.key} className={`stat-card ${card.tone}`} onClick={() => goRecords(card.filter)}><div className="stat-top"><span>{card.title}</span><span className={`stat-icon ${card.tone}`}><Icon icon={card.icon} size={19} /></span></div><div className="stat-value">{counts[card.key]}<span>รายการ</span><Icon icon={ArrowUpRight} size={17} /></div></button>)}</div>
+          <div className={`dashboard-filters ${hasDashboardFilters ? 'has-clear' : ''}`}>
+            <label className="field">ปี พ.ศ.<select aria-label="ปี พ.ศ." value={year} onChange={event => setYear(event.target.value)}><option value="">ทุกปี</option>{year && !years.includes(Number(year)) && <option value={year}>{year}</option>}{years.map(item => <option key={item}>{item}</option>)}</select></label>
+            <label className="field">ประเภท<select aria-label="ประเภท" value={documentType} onChange={event => setDocumentType(event.target.value)}><option value="">ทุกประเภท</option>{documentType && !typesByKey.has(documentType) && <option value={documentType}>{documentType}</option>}{documentTypes.map(item => <option key={documentTypeKey(item)} value={documentTypeKey(item)}>{item}</option>)}</select></label>
+            <label className="field">สาขา<select aria-label="กรองสาขา" value={branch} onChange={event => setBranch(event.target.value)}>{branchOptions}</select></label>
+            {hasDashboardFilters && <button type="button" className="button secondary dashboard-clear" onClick={clearDashboardFilters}><Icon icon={X} size={15} />ล้างตัวกรอง</button>}
+            {addButton}
+          </div>
+          <div className={`stats-grid ${counts.undated > 0 ? 'has-undated' : ''}`}>{cards.map(card => <button key={card.key} className={`stat-card ${card.tone}`} onClick={() => goRecords(card.filter, true)}><div className="stat-top"><span>{card.title}</span><span className={`stat-icon ${card.tone}`}><Icon icon={card.icon} size={19} /></span></div><div className="stat-value">{counts[card.key]}<span>รายการ</span><Icon icon={ArrowUpRight} size={17} /></div></button>)}</div>
+
+          <SilentRiskBanner risks={risks} onInspect={nextRisk => goRecordsWith({ risk: nextRisk }, true)} />
 
           <div className="dashboard-grid">
-            <UrgentDocuments records={urgent} branch={branch} count={counts.total} onRenew={openRenewal} onAdd={addRecord} onView={() => goRecords()} />
+            <div className="dashboard-main">
+              <UrgentDocuments records={urgent} branch={branch} count={counts.total} filtered={hasDashboardFilters} hasAnyRecords={records.length > 0} onRenew={openRenewal} onEdit={record => setForm({ record })} onCloseRecord={openCloseRecord} onHistory={record => setHistoryTarget(record)} onAdd={addRecord} onView={() => goRecordsWith({ status: 'urgent' }, true)} onClearFilters={clearDashboardFilters} />
+              <ExpiryTimeline buckets={timelineBuckets} months={timelineMonths} onChangeMonths={setTimelineMonths} onSelectMonth={monthKey => goRecordsWith({ expiryMonth: monthKey }, true)} />
+            </div>
 
             <div className="dashboard-side">
+              <BudgetSummaryCard budgets={budgets} />
               <section className="panel branch-panel">
-                <div className="panel-heading"><div><h2>เอกสารแยกตามสาขา</h2><p>ภาพรวมสถานะของแต่ละพื้นที่</p></div><span className="soft-icon"><Icon icon={Building2} size={19} /></span></div>
-                <div className="bar-chart">{branchCounts.map(item => <div className="bar-row" key={item.name}>
+                <div className="panel-heading"><div><h2>เอกสารแยกตามสาขา</h2><p>คลิกสาขาเพื่อกรองภาพรวม{branch ? ` · กำลังกรองสาขา${branch}` : ''}</p></div><span className="soft-icon"><Icon icon={Building2} size={19} /></span></div>
+                <div className="bar-chart">{branchCounts.map(item => <button type="button" className={`bar-row-button ${branch === item.name ? 'active' : branch ? 'dimmed' : ''}`} aria-pressed={branch === item.name} key={item.name} onClick={() => setBranch(current => current === item.name ? '' : item.name)}>
                   <div className="bar-label"><span>{item.name}</span><strong>{item.total}<small> รายการ</small></strong></div>
                   <div className="bar-track" role="img" aria-label={[item.name, ...Object.entries(STATUS).map(([key, entry]) => `${entry.short} ${item[key]}`)].join(' · ')} style={{ '--bar-scale': `${(item.total / Math.max(...branchCounts.map(entry => entry.total), 1)) * 100}%` }}>
                     <div className="bar-stack">{Object.entries(STATUS).map(([key, entry]) => <span key={key} className={`bar-segment ${entry.tone}`} style={{ flex: item[key] }} />)}</div>
                   </div>
-                </div>)}</div>
+                </button>)}</div>
                 <div className="chart-legend">{Object.entries(STATUS).map(([key, entry]) => <span key={key}><i className={entry.tone} />{entry.short}</span>)}</div>
               </section>
 
-              <section className="schedule-strip"><span className="schedule-icon"><Icon icon={CalendarDays} size={19} /></span><div><strong>รอบตรวจแจ้งเตือนรายวัน</strong><p>{IS_LIVE ? "วันที่ปัจจุบัน" : "วันที่อ้างอิงจำลอง"} {formatDate(today)} · เขตเวลาไทย · เริ่มรอบ {bootstrap.notificationHour === 10 ? '10:00–11:00' : '08:00–09:00'} น.{IS_LIVE && bootstrap.notificationHour !== 10 && ' · งานค้างอาจส่งต่อภายในวัน'}</p></div>{!IS_LIVE && <span className="schedule-status"><span />ยังไม่เปิดแจ้งเตือนจริง</span>}</section>
+              <NotificationHealthCard today={today} notificationHour={bootstrap.notificationHour} health={bootstrap.notificationHealth} isOwner={bootstrap.isOwner === true} />
+              <StorageHealthCard storage={bootstrap.storageHealth} isOwner={bootstrap.isOwner === true} />
             </div>
           </div>
 
@@ -660,6 +994,7 @@ function App() {
           <div className="status-chips" role="group" aria-label="กรองตามสถานะด่วน">
             {[
               { key: '', label: 'ทั้งหมด', count: counts.total, tone: 'all' },
+              { key: 'urgent', label: 'เร่งด่วน', count: counts.expired + counts.soon, tone: 'urgent' },
               { key: 'expired', label: 'หมดอายุแล้ว', count: counts.expired, tone: 'red' },
               { key: 'soon', label: 'ใกล้หมดอายุ', count: counts.soon, tone: 'amber' },
               { key: 'normal', label: 'ยังไม่ถึงช่วงเตือน', count: counts.normal, tone: 'green' },
@@ -670,20 +1005,30 @@ function App() {
               <span className="chip-count">{chip.count}</span>
             </button>)}
           </div>
-          <div className="records-filters"><label className="search-box"><Icon icon={Search} size={17} /><span className="sr-only">ค้นหารายการ</span><input placeholder="ค้นหาบริษัท ชื่อเอกสาร เลขที่เอกสาร หรือรายละเอียด…" aria-label="ค้นหารายการ" value={search} onChange={e => setSearch(e.target.value)} /></label><label className="status-filter"><span className="sr-only">กรองสถานะ</span><select aria-label="กรองสถานะ" value={status} onChange={e => setStatus(e.target.value)}><option value="">ทุกสถานะ</option>{Object.entries(STATUS).map(([key, item]) => <option key={key} value={key}>{item.label}</option>)}</select></label><button className={`button secondary filter-button ${showDates ? 'is-active' : ''}`} aria-expanded={showDates} onClick={() => setShowDates(!showDates)}><Icon icon={SlidersHorizontal} size={16} />ช่วงวันที่{(from || to) && <span className="filter-dot" />}</button><label className="sort-select"><span className="sr-only">เรียงวันสิ้นสุด</span><select aria-label="เรียงวันสิ้นสุด" value={sort} onChange={e => setSort(e.target.value)}><option value="asc">ครบกำหนดใกล้สุด</option><option value="desc">ครบกำหนดไกลสุด</option></select></label></div>
-          {showDates && <div className="date-filters"><span>วันสิ้นสุด</span><label>ตั้งแต่<input type="date" aria-label="วันสิ้นสุดตั้งแต่" value={from} onChange={e => setFrom(e.target.value)} /></label><label>ถึง<input type="date" aria-label="วันสิ้นสุดถึง" value={to} onChange={e => setTo(e.target.value)} /></label><small>ปี ค.ศ.</small></div>}
+          <div className="records-filters">
+            <label className="search-box"><Icon icon={Search} size={17} /><span className="sr-only">ค้นหารายการ</span><input placeholder="ค้นหาบริษัท ชื่อเอกสาร เลขที่เอกสาร หรือรายละเอียด…" aria-label="ค้นหารายการ" value={search} onChange={e => setSearch(e.target.value)} /></label>
+            <label className="sort-select"><span className="sr-only">กรองปี พ.ศ.</span><select aria-label="ปี พ.ศ." value={year} onChange={event => setYear(event.target.value)}><option value="">ทุกปี พ.ศ.</option>{year && !years.includes(Number(year)) && <option value={year}>พ.ศ. {year}</option>}{years.map(item => <option key={item} value={item}>พ.ศ. {item}</option>)}</select></label>
+            <label className="sort-select"><span className="sr-only">กรองประเภท</span><select aria-label="ประเภท" value={documentType} onChange={event => setDocumentType(event.target.value)}><option value="">ทุกประเภท</option>{documentType && !typesByKey.has(documentType) && <option value={documentType}>{documentType}</option>}{documentTypes.map(item => <option key={documentTypeKey(item)} value={documentTypeKey(item)}>{item}</option>)}</select></label>
+            <button type="button" className={`button secondary filter-button ${showDates ? 'is-active' : ''}`} aria-expanded={showDates} onClick={() => setShowDates(!showDates)}><Icon icon={SlidersHorizontal} size={16} />ช่วงวันที่{(from || to) && <span className="filter-dot" />}</button>
+            <label className="sort-select"><span className="sr-only">เรียงวันสิ้นสุด</span><select aria-label="เรียงวันสิ้นสุด" value={sort} onChange={e => setSort(e.target.value)}><option value="asc">ครบกำหนดใกล้สุด</option><option value="desc">ครบกำหนดไกลสุด</option></select></label>
+          </div>
+          {showDates && <div className="date-filters"><span>วันที่เริ่มต้น</span><label>ตั้งแต่<input type="date" aria-label="วันที่เริ่มต้นตั้งแต่" value={from} onChange={e => setFrom(e.target.value)} /></label><label>ถึง<input type="date" aria-label="วันที่เริ่มต้นถึง" value={to} onChange={e => setTo(e.target.value)} /></label><small>ปี ค.ศ.</small></div>}
           {from && to && from > to && <p className="filter-summary" role="alert">วันเริ่มช่วงต้องไม่เกินวันสิ้นช่วง</p>}
-          {hasFilters && visibleRecords.length > 0 && <div className="filter-summary"><span>พบ {visibleRecords.length} รายการ</span><button className="text-button" onClick={() => { setBranch(''); clearFilters(); }}>ล้างตัวกรอง <Icon icon={X} size={14} /></button></div>}
-          <Records records={visibleRecords} filtered={hasFilters} onClearFilters={() => { setBranch(''); clearFilters(); }} onAdd={addRecord} onEdit={record => setForm({ record })} onCloseRecord={setCloseTarget} onRenew={openRenewal} onHistory={record => setHistoryTarget(record)} /><div className="table-footer"><span>ทั้งหมด {visibleRecords.length} รายการ</span><span>{IS_LIVE ? "ข้อมูลจาก Google Sheets" : "ข้อมูลอยู่เฉพาะหน้านี้ • โหลดใหม่เพื่อเริ่มต้นอีกครั้ง"}</span></div>
+          {(risk || expiryMonth) && <div className="active-drill-filters">
+            {risk && <span className="drill-chip">{risk === 'notify_off' ? 'จุดเสี่ยง: ปิดแจ้งเตือนอีเมล' : 'จุดเสี่ยง: ผู้รับไม่พร้อมรับอีเมล'} <button type="button" aria-label="ล้างตัวกรองจุดเสี่ยง" onClick={() => setRisk('')}><Icon icon={X} size={13} /></button></span>}
+            {expiryMonth && <span className="drill-chip">หมดอายุเดือน {formatExpiryMonth(expiryMonth, true)} <button type="button" aria-label="ล้างตัวกรองเดือนหมดอายุ" onClick={() => setExpiryMonth('')}><Icon icon={X} size={13} /></button></span>}
+          </div>}
+          {hasFilters && visibleRecords.length > 0 && <div className="filter-summary"><span>พบ {visibleRecords.length} รายการ</span><button type="button" className="text-button" onClick={clearRecordFilters}>ล้างตัวกรอง <Icon icon={X} size={14} /></button></div>}
+          <Records records={visibleRecords} filtered={hasFilters} onClearFilters={clearRecordFilters} onAdd={addRecord} onEdit={record => setForm({ record })} onCloseRecord={openCloseRecord} onRenew={openRenewal} onHistory={record => setHistoryTarget(record)} /><div className="table-footer"><span>ทั้งหมด {visibleRecords.length} รายการ</span><span>{IS_LIVE ? "ข้อมูลจาก Google Sheets" : "ข้อมูลอยู่เฉพาะหน้านี้ • โหลดใหม่เพื่อเริ่มต้นอีกครั้ง"}</span></div>
         </section>}
 
       </main>
     </div>
-    {form && <RecordForm key={`${form.record?.id || 'new'}-${form.renewing ? 'renew' : 'edit'}`} record={form.record} defaultBranch={form.branch} onOpenRecipients={() => setRecipientsOpen(true)} renewing={form.renewing} onClose={() => setForm(null)} onReload={reloadLatest} onSave={saveOrRenew} />}
+    {form && <RecordForm key={`${form.record?.id || 'new'}-${form.renewing ? 'renew' : 'edit'}`} record={form.record} defaultBranch={form.branch} documentTypes={formDocumentTypes} onOpenRecipients={() => setRecipientsOpen(true)} renewing={form.renewing} onClose={() => setForm(null)} onReload={reloadLatest} onSave={saveOrRenew} />}
     {historyTarget && <HistoryDialog record={historyTarget} onClose={() => setHistoryTarget(null)} />}
-    {IS_LIVE && !readOnly && <RecipientsDialog open={recipientsOpen} recipients={bootstrap.recipientSettings || []} isOwner={bootstrap.isOwner === true} onClose={() => setRecipientsOpen(false)} onReload={reloadLatest} onSaved={saveRecipientSettings} />}
-    {closeTarget && <Confirmation titleId="close-record-title" busy={closing} onCancel={() => { if (closeUncertain) reloadLatest(); else setCloseTarget(null); }}><h2 id="close-record-title">ปิดรายการนี้หรือไม่</h2><p>“{formatDocumentTitle(closeTarget)}” จะถูกนำออกจากรายการที่ติดตาม</p>{closeError && <div role="alert" className="form-error"><Icon icon={TriangleAlert} size={18} />{closeError}{['CONFLICT', 'NOT_FOUND'].includes(closeErrorCode) && <button type="button" className="text-button" onClick={reloadLatest}>โหลดล่าสุด</button>}</div>}<div className="footer-actions"><button type="button" autoFocus className="button secondary" disabled={closing} onClick={() => { if (closeUncertain) reloadLatest(); else setCloseTarget(null); }}>ยกเลิก{closeUncertain ? 'และโหลดล่าสุด' : ''}</button><button type="button" className="button primary" disabled={closing} aria-busy={closing || undefined} onClick={closeRecord}>{closing ? 'กำลังปิด…' : closeError ? 'ลองส่งคำขอเดิมอีกครั้ง' : 'ปิดรายการ'}</button></div></Confirmation>}
-    {toast && <div role="status" className="toast"><Icon icon={CircleCheck} size={19} /><span>{toast}<small>{IS_LIVE ? 'บันทึกลง Google Sheets แล้ว' : 'ยังไม่ได้บันทึกลง Google Sheets'}</small></span><button className="icon-button" aria-label="ปิดข้อความ" onClick={() => setToast('')}><Icon icon={X} size={16} /></button></div>}
+    {IS_LIVE && !readOnly && <RecipientsDialog open={recipientsOpen} recipients={bootstrap.recipientSettings || []} isOwner={bootstrap.isOwner === true} onClose={() => setRecipientsOpen(false)} onReload={refreshData} onSaved={saveRecipientSettings} />}
+    {closeTarget && <Confirmation titleId="close-record-title" busy={closing} onCancel={() => { if (closeUncertain) reloadLatest(); else setCloseTarget(null); }}><h2 id="close-record-title">ปิดรายการนี้หรือไม่</h2><p>“{formatDocumentTitle(closeTarget)}” จะถูกนำออกจากรายการที่ติดตาม</p><label className="field">หมายเหตุการปิด <span aria-hidden="true">*</span><textarea required rows={3} maxLength={500} placeholder="เช่น สิ้นสุดสัญญา, ยกเลิกบริการ, เปลี่ยนผู้ให้บริการ" value={closeNote} disabled={closing || closeUncertain} onChange={event => { setCloseNote(event.target.value); setCloseError(''); setCloseErrorCode(''); }} /></label>{closeError && <div role="alert" className="form-error"><Icon icon={TriangleAlert} size={18} />{closeError}{['CONFLICT', 'NOT_FOUND'].includes(closeErrorCode) && <button type="button" className="text-button" onClick={reloadLatest}>โหลดล่าสุด</button>}</div>}<div className="footer-actions"><button type="button" data-autofocus autoFocus className="button secondary" disabled={closing} onClick={() => { if (closeUncertain) reloadLatest(); else setCloseTarget(null); }}>ยกเลิก{closeUncertain ? 'และโหลดล่าสุด' : ''}</button><button type="button" className="button primary" disabled={closing || !closeNote.trim()} aria-busy={closing || undefined} onClick={closeRecord}>{closing ? 'กำลังปิด…' : closeError ? 'ลองส่งคำขอเดิมอีกครั้ง' : 'ปิดรายการ'}</button></div></Confirmation>}
+    {toast && <div role={toast.type === 'error' ? 'alert' : 'status'} className={`toast ${toast.type === 'error' ? 'error' : ''}`}><Icon icon={toast.type === 'error' ? TriangleAlert : CircleCheck} size={19} /><span>{toast.message}<small>{toast.type === 'error' ? 'ไม่สามารถอัปเดตข้อมูลล่าสุดได้' : IS_LIVE ? 'บันทึกลง Google Sheets แล้ว' : 'ยังไม่ได้บันทึกลง Google Sheets'}</small></span><button type="button" className="icon-button" aria-label="ปิดข้อความ" onClick={() => setToast(null)}><Icon icon={X} size={16} /></button></div>}
     {helpOpen && <HelpDialog onClose={() => setHelpOpen(false)} />}
   </div></DataContext.Provider>;
 }
@@ -715,18 +1060,18 @@ function ArchivedRecords({ searchInput, setSearchInput, request, setRequest, onH
   return <section className="panel records-panel full-records" aria-label="เอกสารที่ปิดแล้ว">
     <form className="archive-controls records-filters" onSubmit={searchArchived}>
       <label className="search-box"><Icon icon={Search} size={17} /><span className="sr-only">ค้นหาเอกสารที่ปิดแล้ว</span>
-        <input maxLength={500} placeholder="ค้นหาบริษัท ชื่อเอกสาร เลขที่เอกสาร หรือรายละเอียด…" value={searchInput} onChange={event => setSearchInput(event.target.value)} />
+        <input maxLength={500} placeholder="ค้นหาบริษัท ชื่อเอกสาร เลขที่เอกสาร รายละเอียด หรือหมายเหตุการปิด…" value={searchInput} onChange={event => setSearchInput(event.target.value)} />
       </label>
       <button className="button secondary" type="submit">ค้นหา</button>
     </form>
     {!result && !error && <p className="archive-message" role="status">กำลังโหลดรายการที่ปิดแล้ว…</p>}
-    {error && <div className="archive-message" role="alert">{error} <button className="text-button" onClick={() => setRequest({ ...request })}>ลองอีกครั้ง</button></div>}
+    {error && <div className="archive-message" role="alert">{error} <button type="button" className="text-button" onClick={() => setRequest({ ...request })}>ลองอีกครั้ง</button></div>}
     {result && !result.records.length && <p className="archive-message">ไม่พบรายการที่ปิดแล้ว</p>}
     {result && result.records.length > 0 && <>
       <div className="table-wrap active-table"><table>
         <thead><tr><th scope="col">ชื่อรายการ / เอกสาร</th><th scope="col">สาขา</th><th scope="col">วันสิ้นสุด</th><th scope="col">ประวัติ</th></tr></thead>
         <tbody>{result.records.map(record => <tr key={record.id}>
-          <td className="record-identity"><div className="record-identity-inner"><strong className="record-title"><DocumentTitle record={record} /></strong><small className="record-detail-text">{record.detail}</small>{record.documentNumber && <div className="record-meta-row"><span className="doc-number-chip"><Icon icon={Hash} size={12} />{record.documentNumber}</span></div>}</div></td>
+          <td className="record-identity"><div className="record-identity-inner"><strong className="record-title"><DocumentTitle record={record} /></strong><small className="record-detail-text">{record.detail}</small>{record.closeNote && <small className="record-detail-text">หมายเหตุการปิด: {record.closeNote}</small>}{record.closedAt && formatThaiDateTime(record.closedAt) && <small className="record-detail-text">ปิดรายการเมื่อ {formatThaiDateTime(record.closedAt)}</small>}{record.documentNumber && <div className="record-meta-row"><span className="doc-number-chip"><Icon icon={Hash} size={12} />{record.documentNumber}</span></div>}</div></td>
           <td><span className="branch-pill"><Icon icon={Building2} size={13} />{record.branch}</span></td>
           <td className="record-deadline"><strong>{deadlineLabel(record)}</strong></td>
           <td><div className="archived-actions">{historyButton(record)} <AttachmentButton record={record} /></div></td>
@@ -735,6 +1080,8 @@ function ArchivedRecords({ searchInput, setSearchInput, request, setRequest, onH
       <div className="mobile-records">{result.records.map(record => <article className="record-card" key={record.id}>
         <h3 className="record-title"><DocumentTitle record={record} /></h3>
         <p className="record-card-detail">{record.detail}</p>
+        {record.closeNote && <p className="record-card-detail">หมายเหตุการปิด: {record.closeNote}</p>}
+        {record.closedAt && formatThaiDateTime(record.closedAt) && <p className="record-card-detail">ปิดรายการเมื่อ {formatThaiDateTime(record.closedAt)}</p>}
         <div className="record-card-chips">
           <span className="meta-chip"><Icon icon={Building2} size={12} />{record.branch}</span>
           {record.documentNumber && <span className="doc-number-chip"><Icon icon={Hash} size={12} />{record.documentNumber}</span>}
@@ -743,9 +1090,12 @@ function ArchivedRecords({ searchInput, setSearchInput, request, setRequest, onH
         <div className="record-card-actions">{historyButton(record)}<AttachmentButton record={record} /></div>
       </article>)}</div>
     </>}
-    {result && (request.offset > 0 || result.nextOffset !== null) && <div className="table-footer">
-      <button className="button secondary" disabled={!request.offset} onClick={() => setRequest({ ...request, offset: request.offset - 50 })}>ก่อนหน้า</button>
-      <button className="button secondary" disabled={result.nextOffset === null} onClick={() => setRequest({ ...request, offset: result.nextOffset })}>ถัดไป</button>
+    {result && <div className="table-footer">
+      <span>{result.total !== undefined ? `ทั้งหมด ${result.total} รายการ` : `แสดง ${result.records.length} รายการ`}</span>
+      {(request.offset > 0 || result.nextOffset !== null) && <div className="footer-actions">
+        <button type="button" className="button secondary small" disabled={!request.offset} onClick={() => setRequest({ ...request, offset: request.offset - 50 })}>ก่อนหน้า</button>
+        <button type="button" className="button secondary small" disabled={result.nextOffset === null} onClick={() => setRequest({ ...request, offset: result.nextOffset })}>ถัดไป</button>
+      </div>}
     </div>}
   </section>;
 }
@@ -754,24 +1104,24 @@ function HistoryDialog({ record, onClose }) {
   const ref = useRef(null);
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
   useModal(ref);
   useEffect(() => {
     let active = true;
+    setError('');
+    setResult(null);
     if (!IS_LIVE) { setResult({ records: [record], audit: [] }); return () => { active = false; }; }
     getDocumentHistory({ id: record.id }).then(data => { if (active) setResult(data); }).catch(reason => { if (active) setError(reason.message); });
     return () => { active = false; };
-  }, [record]);
+  }, [record, attempt]);
   const lifecycleLabel = value => ({ active: 'รอบปัจจุบัน', renewed: 'ต่ออายุแล้ว', archived: 'ปิดแล้ว' }[value] || value || '—');
   const auditActionLabel = value => value?.startsWith('conflict:') ? 'การบันทึกขัดแย้ง · รอเจ้าของตรวจสอบ' : ({ create: 'เพิ่มรายการ', update: 'แก้ไขรายการ', close: 'ปิดรายการ', renew: 'ต่ออายุเอกสาร' }[value] || value || 'กิจกรรม');
   const notificationLabel = status => ({ accepted: 'ส่งอีเมลแล้ว', superseded: 'ข้ามรอบเก่า', cancelled: 'ยกเลิก', pending: 'รอส่ง', sending: 'กำลังส่ง', retry: 'รอลองใหม่', needs_review: 'ต้องตรวจสอบ', needs_fix: 'ต้องแก้ไข' }[status] || status);
-  const formatAuditAt = value => {
-    const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? '—' : new Intl.DateTimeFormat('th-TH-u-ca-gregory', { timeZone: 'Asia/Bangkok', year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(date);
-  };
+  const formatAuditAt = value => formatThaiDateTime(value) || '—';
   return <dialog ref={ref} className="record-dialog history-dialog" aria-labelledby="history-title" onCancel={onClose}>
-    <div className="dialog-header"><div><h2 id="history-title">ประวัติเอกสาร</h2><p><DocumentTitle record={record} /> · {record.branch}</p></div><button className="icon-button" aria-label="ปิดประวัติ" onClick={onClose}><Icon icon={X} /></button></div>
-    <div className="dialog-body">{!result && !error && <p role="status">กำลังโหลดประวัติ…</p>}{error && <div role="alert" className="form-error"><Icon icon={TriangleAlert} size={18} />{error}<button className="text-button" onClick={() => { setError(''); setResult(null); getDocumentHistory({ id: record.id }).then(setResult).catch(reason => setError(reason.message)); }}>ลองอีกครั้ง</button></div>}{result && <>{!IS_LIVE && <p className="muted">ข้อมูลตัวอย่างแสดงเฉพาะรายการนี้ ไม่มีประวัติการเปลี่ยนแปลง</p>}<div className="history-list">{result.records.map(item => <article className="history-item" key={item.id}><div className="history-item-head"><strong className="record-title"><DocumentTitle record={item} /></strong><span className={`history-lifecycle ${item.lifecycle || ''}`}>{lifecycleLabel(item.lifecycle)}</span></div><p>{item.detail} · {item.branch}</p>{item.documentNumber && <div className="record-meta-row"><span className="doc-number-chip"><Icon icon={Hash} size={12} />{item.documentNumber}</span></div>}<small>{item.startDate && `${formatDate(item.startDate)} – `}{deadlineLabel(item)} · revision {item.revision}</small><AttachmentButton record={item} />{result.notifications?.filter(job => job.documentId === item.id).map(job => <small key={job.id}>{job.recipientName ? `ชื่อผู้รับปัจจุบัน ${job.recipientName}` : "ไม่พบชื่อผู้รับ"} · รอบ {job.milestoneDays} วัน ({formatDate(job.dueDate)}) · {notificationLabel(job.status)}</small>)}</article>)}</div>{result.audit.length > 0 && <><h3 className="history-audit-heading">กิจกรรม</h3><ul className="history-audit">{result.audit.map((item, index) => <li key={`${item.at}-${index}`}><strong>{auditActionLabel(item.action)}</strong><span>{item.actor || 'ผู้ดูแล'} · {formatAuditAt(item.at)}</span></li>)}</ul></>}</>}</div>
-    <div className="dialog-footer"><button className="button secondary" onClick={onClose}>ปิด</button></div>
+    <div className="dialog-header"><div><h2 id="history-title">ประวัติเอกสาร</h2><p><DocumentTitle record={record} /> · {record.branch}</p></div><button type="button" className="icon-button" aria-label="ปิดประวัติ" onClick={onClose}><Icon icon={X} /></button></div>
+    <div className="dialog-body">{!result && !error && <p role="status">กำลังโหลดประวัติ…</p>}{error && <div role="alert" className="form-error"><Icon icon={TriangleAlert} size={18} />{error}<button type="button" className="text-button" onClick={() => setAttempt(value => value + 1)}>ลองอีกครั้ง</button></div>}{result && <>{!IS_LIVE && <p className="muted">ข้อมูลตัวอย่างแสดงเฉพาะรายการนี้ ไม่มีประวัติการเปลี่ยนแปลง</p>}<div className="history-list">{result.records.map(item => <article className="history-item" key={item.id}><div className="history-item-head"><strong className="record-title"><DocumentTitle record={item} /></strong><span className={`history-lifecycle ${item.lifecycle || ''}`}>{lifecycleLabel(item.lifecycle)}</span></div><p>{item.detail} · {item.branch}</p>{item.closeNote && <p>หมายเหตุการปิด: {item.closeNote}</p>}{(item.documentNumber || item.documentType || item.location || formatBudget(item.budget)) && <div className="record-meta-row">{item.documentNumber && <span className="doc-number-chip"><Icon icon={Hash} size={12} />{item.documentNumber}</span>}<RecordExtraMeta record={item} /></div>}<small>{item.startDate && `${formatDate(item.startDate)} – `}{deadlineLabel(item)}{item.revision ? ` · revision ${item.revision}` : ''}</small><AttachmentButton record={item} />{result.notifications?.filter(job => job.documentId === item.id).map(job => <small key={job.id}>{job.recipientName ? `ชื่อผู้รับปัจจุบัน ${job.recipientName}` : "ไม่พบชื่อผู้รับ"} · รอบ {job.milestoneDays} วัน ({formatDate(job.dueDate)}) · {notificationLabel(job.status)}</small>)}</article>)}</div>{result.audit.length > 0 && <><h3 className="history-audit-heading">กิจกรรม</h3><ul className="history-audit">{result.audit.map((item, index) => <li key={`${item.at}-${index}`}><strong>{auditActionLabel(item.action)}</strong><span>{item.actor || 'ผู้ดูแล'} · {formatAuditAt(item.at)}</span></li>)}</ul></>}</>}</div>
+    <div className="dialog-footer"><button type="button" className="button secondary" onClick={onClose}>ปิด</button></div>
   </dialog>;
 }
 
@@ -779,8 +1129,14 @@ function HelpDialog({ onClose }) {
   const ref = useRef(null);
   const backdropDown = useRef(false);
   useModal(ref);
-  if (IS_LIVE) return <dialog ref={ref} className="help-dialog" aria-labelledby="live-help-title" onCancel={onClose}><div className="dialog-header"><h2 id="live-help-title">การจัดการข้อมูลจริง</h2><button type="button" className="icon-button" aria-label="ปิดคำแนะนำ" onClick={onClose}><Icon icon={X} /></button></div><div className="dialog-body"><p>ข้อมูลอ่านและบันทึกลง Google Sheets ตามสิทธิ์บัญชีที่ได้รับอนุญาต ใช้วันที่ปัจจุบันตามเวลาไทย การเพิ่ม แก้ไข และปิดรายการจะอัปเดตข้อมูลจริงหลังบันทึกสำเร็จ</p><p>การแจ้งเตือนทางอีเมลต้องเปิดแจ้งเตือนในเอกสารและเลือกผู้รับที่เปิดใช้งาน การส่งตามกำหนดจะออกจากบัญชีเจ้าของชีตเสมอ ปุ่มโหลดข้อมูลใหม่จะอ่านตารางอีกครั้ง</p></div><div className="dialog-footer"><button type="button" className="button primary" onClick={onClose}>เข้าใจแล้ว</button></div></dialog>;
-  return <dialog ref={ref} className="help-dialog" aria-labelledby="help-title" onCancel={onClose} onPointerDown={event => { backdropDown.current = isBackdropPointerDown(event); }} onClick={event => { if (backdropDown.current && event.target === event.currentTarget) onClose(); backdropDown.current = false; }}><div className="dialog-header"><div><span className="eyebrow">PROTOTYPE GUIDE</span><h2 id="help-title">เกี่ยวกับต้นแบบ</h2></div><button type="button" className="icon-button" aria-label="ปิดคำแนะนำ" onClick={onClose}><Icon icon={X} /></button></div><div className="dialog-body"><p>เซสชั่น 2 ใช้ตรวจหน้าตาและขั้นตอนใช้งานด้วยข้อมูลจำลอง 12 รายการ วันที่อ้างอิง 06/05/2027</p><div className="help-feature"><Icon icon={LayoutDashboard} /><div><strong>ทดลองได้ตอนนี้</strong><p>ดู Dashboard กรอง/ค้นหา เพิ่มและแก้ไขรายการ เลือกรอบเตือนและผู้รับ ข้อมูลรีเซ็ตเมื่อโหลดใหม่</p></div></div><div className="help-feature"><Icon icon={Users} /><div><strong>ยังไม่ใช่ระบบจริง</strong><p>ชื่อผู้ดูแลเป็นชื่อจำลอง ยังไม่ได้ลงชื่อเข้าใช้ เชื่อม Google Sheets หรือส่งอีเมล</p></div></div><div className="help-feature"><Icon icon={Info} /><div><strong>ขั้นตอนถัดไป</strong><p>เชื่อมระบบและสิทธิ์ในเซสชั่น 3 จัดการข้อมูลจริงในเซสชั่น 4 ต่ออายุในเซสชั่น 5 และอีเมลในเซสชั่น 6–7</p></div></div></div><div className="dialog-footer"><button type="button" className="button primary" onClick={onClose}>เข้าใจแล้ว</button></div></dialog>;
+  if (IS_LIVE) return <dialog ref={ref} className="help-dialog" aria-labelledby="live-help-title" onCancel={onClose}><div className="dialog-header"><h2 id="live-help-title">การจัดการข้อมูลจริง</h2><button type="button" className="icon-button" aria-label="ปิดคำแนะนำ" onClick={onClose}><Icon icon={X} /></button></div><div className="dialog-body"><p>ข้อมูลอ่านและบันทึกลง Google Sheets ตามสิทธิ์บัญชีที่ได้รับอนุญาต ใช้วันที่ปัจจุบันตามเวลาไทย การเพิ่ม แก้ไข ต่ออายุ และปิดรายการจะอัปเดตข้อมูลจริงหลังบันทึกสำเร็จ</p><p>การแจ้งเตือนทางอีเมลต้องเปิดแจ้งเตือนในเอกสารและเลือกผู้รับที่เปิดใช้งาน การส่งตามกำหนดจะออกจากบัญชีเจ้าของชีตเสมอ ปุ่มโหลดข้อมูลใหม่จะอ่านตารางอีกครั้ง</p></div><div className="dialog-footer"><button type="button" className="button primary" onClick={onClose}>เข้าใจแล้ว</button></div></dialog>;
+  return <dialog ref={ref} className="help-dialog" aria-labelledby="help-title" onCancel={onClose} onPointerDown={event => { backdropDown.current = isBackdropPointerDown(event); }} onClick={event => { if (backdropDown.current && event.target === event.currentTarget) onClose(); backdropDown.current = false; }}><div className="dialog-header"><div><span className="eyebrow">DEMO MODE</span><h2 id="help-title">เกี่ยวกับโหมดทดลอง</h2></div><button type="button" className="icon-button" aria-label="ปิดคำแนะนำ" onClick={onClose}><Icon icon={X} /></button></div><div className="dialog-body"><p>โหมดทดลองใช้ข้อมูลจำลอง 12 รายการ อ้างอิงวันที่ 06/05/2027 สำหรับทดสอบหน้าจอและการกรองโดยไม่กระทบข้อมูลจริง</p><div className="help-feature"><Icon icon={LayoutDashboard} /><div><strong>ทดลองได้ทันที</strong><p>ดูภาพรวม กรองและค้นหา เพิ่ม แก้ไข ปิดรายการ แนบไฟล์ตัวอย่าง เลือกรอบเตือนและผู้รับ ข้อมูลจะรีเซ็ตเมื่อโหลดหน้าใหม่</p></div></div><div className="help-feature"><Icon icon={Users} /><div><strong>แยกจากระบบจริง</strong><p>ชื่อผู้ดูแลเป็นข้อมูลจำลอง ไม่มีการเชื่อม Google Sheets หรือส่งอีเมลจริง การต่ออายุและการจัดการผู้รับใช้ได้บน Web App จริง</p></div></div></div><div className="dialog-footer"><button type="button" className="button primary" onClick={onClose}>เข้าใจแล้ว</button></div></dialog>;
 }
 
-createRoot(document.getElementById('root')).render(<React.StrictMode><App /></React.StrictMode>);
+const reportAttachment = IS_LIVE && globalThis.DOCDUE_ATTACHMENT_ID
+  ? { id: globalThis.DOCDUE_ATTACHMENT_ID, attachment: { name: 'ไฟล์เอกสาร' } }
+  : null;
+const reportAppUrl = typeof globalThis.DOCDUE_APP_URL === 'string' ? globalThis.DOCDUE_APP_URL : '';
+createRoot(document.getElementById('root')).render(<React.StrictMode>{reportAttachment
+  ? <main className="connection-page"><h1>ไฟล์เอกสาร DocDue</h1><div className="attachment-actions" style={{ justifyContent: 'center', marginTop: 16 }}><AttachmentButton record={reportAttachment} standalone />{reportAppUrl && <a className="button primary small" href={reportAppUrl} target="_top">เปิดหน้าหลัก DocDue</a>}</div></main>
+  : <App />}</React.StrictMode>);

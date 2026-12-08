@@ -1,4 +1,5 @@
 export const DEMO_TODAY = '2027-05-06';
+export const MAX_BUDGET = 999999999999.99;
 export const BRANCHES = ['นวนคร', 'สุวรรณภูมิ', 'ชลบุรี'];
 export const RECIPIENTS = [{ id: 'a', name: 'ผู้ดูแล A' }, { id: 'b', name: 'ผู้ดูแล B' }];
 export const STATUS = {
@@ -18,6 +19,14 @@ export function formatDocumentTitle(record) {
   const name = typeof record?.name === 'string' ? record.name.trim() : '';
   if (company && name) return `${company} — ${name}`;
   return name || company;
+}
+
+export function formatBudget(value) {
+  if (value === '' || value === undefined || value === null) return '';
+  const num = Number(value);
+  if (!Number.isFinite(num)) return '';
+  const decimals = Number.isInteger(num) ? 0 : 2;
+  return new Intl.NumberFormat('th-TH', { minimumFractionDigits: decimals, maximumFractionDigits: decimals }).format(num);
 }
 
 export function daysLeft(endDate, today = DEMO_TODAY) {
@@ -40,14 +49,119 @@ export function summarize(records, today = DEMO_TODAY) {
   }, { total: 0, normal: 0, soon: 0, expired: 0, undated: 0 });
 }
 
-export function filterRecords(records, { branch = '', status = '', search = '', from = '', to = '', sort = 'asc', today = DEMO_TODAY } = {}) {
+export function startYear(date) {
+  if (typeof date !== 'string' || !/^[+-]?\d{4,}-\d{2}-\d{2}$/.test(date)) return '';
+  const year = Number(date.slice(0, -6));
+  return Number.isSafeInteger(year) && year < 2400 ? year + 543 : '';
+}
+
+export function documentTypeKey(value) {
+  return (value || '').trim().toLocaleLowerCase('th');
+}
+
+const THAI_MONTHS_SHORT = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+const THAI_MONTHS_FULL = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
+
+export function formatExpiryMonth(monthKey, full = false) {
+  if (typeof monthKey !== 'string' || !/^\d{4}-\d{2}$/.test(monthKey)) return monthKey || '';
+  const year = Number(monthKey.slice(0, 4));
+  const monthIndex = Number(monthKey.slice(5, 7)) - 1;
+  if (monthIndex < 0 || monthIndex > 11) return monthKey;
+  const beYear = year < 2400 ? year + 543 : year;
+  if (full) return `${THAI_MONTHS_FULL[monthIndex]} ${beYear}`;
+  return `${THAI_MONTHS_SHORT[monthIndex]} ${String(beYear).slice(-2)}`;
+}
+
+export function getAlertRisks(record, readyRecipientIds = null) {
+  if (!record || record.expiryMode === 'undated') return { notifyOff: false, recipientIssue: false };
+  if (!record.notify) return { notifyOff: true, recipientIssue: false };
+  const ids = Array.isArray(record.recipientIds) ? record.recipientIds : [];
+  const recipientIssue = !ids.length || (readyRecipientIds instanceof Set && ids.some(id => !readyRecipientIds.has(id)));
+  return { notifyOff: false, recipientIssue };
+}
+
+export function summarizeRisks(records, readyRecipientIds = null) {
+  return records.reduce((totals, record) => {
+    const risk = getAlertRisks(record, readyRecipientIds);
+    if (risk.notifyOff) totals.notifyOff += 1;
+    if (risk.recipientIssue) totals.recipientIssue += 1;
+    totals.total = totals.notifyOff + totals.recipientIssue;
+    return totals;
+  }, { notifyOff: 0, recipientIssue: 0, total: 0 });
+}
+
+export function summarizeBudgets(records, today = DEMO_TODAY) {
+  let totalBudget = 0;
+  let budgetedCount = 0;
+  let urgentBudget = 0;
+  let urgentBudgetedCount = 0;
+  for (const record of records) {
+    if (record.budget === '' || record.budget === undefined || record.budget === null) continue;
+    const amount = Number(record.budget);
+    if (!Number.isFinite(amount)) continue;
+    totalBudget += amount;
+    budgetedCount += 1;
+    if (['expired', 'soon'].includes(getStatus(record, today))) {
+      urgentBudget += amount;
+      urgentBudgetedCount += 1;
+    }
+  }
+  return {
+    totalBudget: Math.round(totalBudget * 100) / 100,
+    budgetedCount,
+    urgentBudget: Math.round(urgentBudget * 100) / 100,
+    urgentBudgetedCount,
+    totalRecords: records.length,
+  };
+}
+
+export function buildExpiryTimeline(records, today = DEMO_TODAY, months = 6) {
+  const base = typeof today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(today) ? today : DEMO_TODAY;
+  const startYearNum = Number(base.slice(0, 4));
+  const startMonthNum = Number(base.slice(5, 7)) - 1;
+  const count = Math.max(1, Math.min(12, Math.trunc(months) || 6));
+  const buckets = new Map();
+  const ordered = [];
+  for (let offset = 0; offset < count; offset += 1) {
+    const date = new Date(Date.UTC(startYearNum, startMonthNum + offset, 1));
+    const key = `${String(date.getUTCFullYear()).padStart(4, '0')}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
+    const entry = { key, shortLabel: formatExpiryMonth(key, false), label: formatExpiryMonth(key, true), count: 0, budget: 0, urgentCount: 0 };
+    buckets.set(key, entry);
+    ordered.push(entry);
+  }
+  for (const record of records) {
+    if (record.expiryMode === 'undated' || typeof record.endDate !== 'string') continue;
+    const bucket = buckets.get(record.endDate.slice(0, 7));
+    if (!bucket) continue;
+    bucket.count += 1;
+    if (['expired', 'soon'].includes(getStatus(record, base))) bucket.urgentCount += 1;
+    if (record.budget !== '' && record.budget !== undefined && record.budget !== null) {
+      const amount = Number(record.budget);
+      if (Number.isFinite(amount)) bucket.budget = Math.round((bucket.budget + amount) * 100) / 100;
+    }
+  }
+  return ordered;
+}
+
+export function filterRecords(records, { branch = '', year = '', documentType = '', status = '', risk = '', expiryMonth = '', readyRecipientIds = null, search = '', from = '', to = '', sort = 'asc', today = DEMO_TODAY } = {}) {
   const query = search.trim().toLocaleLowerCase('th');
-  return records.filter(record =>
-    (!branch || record.branch === branch) &&
-    (!status || getStatus(record, today) === status) &&
-    (!query || `${record.companyName || ''} ${record.documentNumber || ''} ${record.name} ${record.detail}`.toLocaleLowerCase('th').includes(query)) &&
-    (!(from || to) || (record.expiryMode !== 'undated' && (!from || record.endDate >= from) && (!to || record.endDate <= to)))
-  ).sort((a, b) => {
+  return records.filter(record => {
+    const recordStatus = getStatus(record, today);
+    const statusMatch = !status || (status === 'urgent' ? (recordStatus === 'expired' || recordStatus === 'soon') : recordStatus === status);
+    const recordRisk = risk ? getAlertRisks(record, readyRecipientIds) : null;
+    const riskMatch = !risk || (risk === 'notify_off' ? recordRisk.notifyOff : risk === 'recipient_issue' ? recordRisk.recipientIssue : true);
+    const monthMatch = !expiryMonth || (record.expiryMode !== 'undated' && typeof record.endDate === 'string' && record.endDate.slice(0, 7) === expiryMonth);
+    return (
+      (!branch || record.branch === branch) &&
+      statusMatch &&
+      riskMatch &&
+      monthMatch &&
+      (!query || `${record.companyName || ''} ${record.documentNumber || ''} ${record.name} ${record.detail}`.toLocaleLowerCase('th').includes(query)) &&
+      (!year || String(startYear(record.startDate)) === String(year)) &&
+      (!documentType || documentTypeKey(record.documentType) === documentTypeKey(documentType)) &&
+      (!(from || to) || (record.startDate && (!from || record.startDate >= from) && (!to || record.startDate <= to)))
+    );
+  }).sort((a, b) => {
     if (a.expiryMode === 'undated') return b.expiryMode === 'undated' ? 0 : 1;
     if (b.expiryMode === 'undated') return -1;
     return (sort === 'asc' ? 1 : -1) * a.endDate.localeCompare(b.endDate);
@@ -59,12 +173,18 @@ export function isReminderDay(day) {
 }
 
 export function validateRecord(record, allowedBranches = BRANCHES) {
+  const budget = typeof record.budget === 'string' ? record.budget.trim() : record.budget;
+  if (budget !== '' && budget !== undefined && budget !== null && (!/^\d{1,12}(\.\d{1,2})?$/.test(String(budget)) || Number(budget) > MAX_BUDGET)) {
+    return 'ค่าใช้จ่าย/งบประมาณต้องเป็นตัวเลขตั้งแต่ 0 ถึง 999,999,999,999.99 และมีทศนิยมไม่เกินสองตำแหน่ง';
+  }
   const name = typeof record.name === 'string' ? record.name.trim() : '';
   const detail = typeof record.detail === 'string' ? record.detail.trim() : '';
   const companyName = typeof record.companyName === 'string' ? record.companyName.trim() : '';
   const documentNumber = typeof record.documentNumber === 'string' ? record.documentNumber.trim() : '';
+  const documentType = typeof record.documentType === 'string' ? record.documentType.trim() : '';
+  const location = typeof record.location === 'string' ? record.location.trim() : '';
   if (!name || !detail || !allowedBranches.includes(record.branch)) return 'กรุณากรอกชื่อรายการ รายละเอียด และสาขาให้ครบ';
-  if (name.length > 150 || detail.length > 500 || companyName.length > 200 || documentNumber.length > 150) return 'ข้อความในบางช่องยาวเกินจำนวนตัวอักษรที่กำหนด';
+  if (name.length > 150 || detail.length > 500 || companyName.length > 200 || documentNumber.length > 150 || documentType.length > 100 || location.length > 250) return 'ข้อความในบางช่องยาวเกินจำนวนตัวอักษรที่กำหนด';
   const undated = record.expiryMode === 'undated';
   for (const value of undated ? [record.startDate].filter(Boolean) : [record.startDate, record.endDate]) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(Date.parse(`${value}T00:00:00Z`)) || new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) !== value) return 'กรุณาระบุวันที่ให้ถูกต้อง';
@@ -77,23 +197,23 @@ export function validateRecord(record, allowedBranches = BRANCHES) {
     return '';
   }
   if (record.endDate < record.startDate) return 'วันสิ้นสุดต้องไม่น้อยกว่าวันเริ่มต้น';
-  if (!Array.isArray(record.reminderDays) || record.reminderDays.length > 100 || record.reminderDays.some(day => !isReminderDay(day))) return 'รอบแจ้งเตือนต้องเป็นจำนวนเต็มตั้งแต่ 0 ถึง 9007199254740991 และเลือกได้สูงสุด 100 รอบ';
+  if (!Array.isArray(record.reminderDays) || record.reminderDays.length > 100 || record.reminderDays.some(day => !isReminderDay(day))) return 'รอบแจ้งเตือนต้องเป็นจำนวนเต็มตั้งแต่ 0 ขึ้นไป และเลือกได้สูงสุด 100 รอบ';
   if (record.notify && !record.reminderDays.length) return 'กรุณาเลือกรอบแจ้งเตือนอย่างน้อย 1 รอบ';
   if (record.notify && !record.recipientIds.length) return 'กรุณาเลือกผู้รับแจ้งเตือนอย่างน้อย 1 คน';
   return '';
 }
 
 export const DEMO_RECORDS = [
-  { id: 'demo-01', companyName: 'บริษัทตัวอย่าง จำกัด', documentNumber: 'DOC-001', name: 'พ.ร.บ.', detail: 'ต่อ พ.ร.บ. รถยนต์', branch: 'ชลบุรี', startDate: '2026-12-12', endDate: '2027-06-05', notify: true, reminderDays: [30, 7], recipientIds: ['a'] },
-  { id: 'demo-02', companyName: 'บริษัทกลาง จำกัด', documentNumber: 'DOC-002', name: 'ประกันภัยรถยนต์', detail: 'ประกันภัยรถส่วนกลาง ชั้น 1', branch: 'นวนคร', startDate: '2026-05-05', endDate: '2027-05-04', notify: true, reminderDays: [30, 7], recipientIds: ['a', 'b'] },
-  { id: 'demo-03', companyName: 'บริษัทสุวรรณภูมิ จำกัด', documentNumber: 'DOC-003', name: 'ใบอนุญาตประกอบกิจการ', detail: 'ใบอนุญาตสำนักงานสาขาสุวรรณภูมิ', branch: 'สุวรรณภูมิ', startDate: '2026-05-06', endDate: '2027-05-05', notify: true, reminderDays: [30, 7], recipientIds: ['b'] },
-  { id: 'demo-04', companyName: 'บริษัทชลบุรี จำกัด', documentNumber: 'DOC-004', name: 'สัญญาเช่าอาคาร', detail: 'สัญญาเช่าสำนักงานชลบุรี', branch: 'ชลบุรี', startDate: '2026-05-11', endDate: '2027-05-10', notify: true, reminderDays: [30, 15, 7], recipientIds: ['a'] },
-  { id: 'demo-05', companyName: 'บริษัทความปลอดภัย จำกัด', documentNumber: 'DOC-005', name: 'ใบรับรองความปลอดภัย', detail: 'ตรวจสอบระบบป้องกันอัคคีภัย', branch: 'สุวรรณภูมิ', startDate: '2026-05-16', endDate: '2027-05-15', notify: true, reminderDays: [30, 7], recipientIds: ['b'] },
-  { id: 'demo-06', companyName: 'บริษัทไอที จำกัด', documentNumber: 'DOC-006', name: 'สัญญาบริการอินเทอร์เน็ต', detail: 'บริการอินเทอร์เน็ตสำนักงาน', branch: 'นวนคร', startDate: '2026-05-26', endDate: '2027-05-25', notify: true, reminderDays: [30, 7], recipientIds: ['a'] },
-  { id: 'demo-07', companyName: 'บริษัททรัพย์สิน จำกัด', documentNumber: 'DOC-007', name: 'ประกันอัคคีภัย', detail: 'ประกันภัยอาคารและทรัพย์สิน', branch: 'ชลบุรี', startDate: '2026-06-21', endDate: '2027-06-20', notify: true, reminderDays: [30, 7], recipientIds: ['a', 'b'] },
-  { id: 'demo-08', companyName: 'บริษัทบำรุงรักษา จำกัด', documentNumber: 'DOC-008', name: 'สัญญาบำรุงรักษา', detail: 'บำรุงรักษาเครื่องปรับอากาศ', branch: 'นวนคร', startDate: '2026-07-02', endDate: '2027-07-01', notify: true, reminderDays: [30, 7], recipientIds: ['a'] },
-  { id: 'demo-09', companyName: 'บริษัทป้าย จำกัด', documentNumber: 'DOC-009', name: 'ใบอนุญาตป้าย', detail: 'ใบอนุญาตป้ายหน้าสำนักงาน', branch: 'สุวรรณภูมิ', startDate: '2026-07-16', endDate: '2027-07-15', notify: false, reminderDays: [30, 7], recipientIds: ['b'] },
-  { id: 'demo-10', companyName: 'บริษัทบริการ จำกัด', documentNumber: 'DOC-010', name: 'สัญญารักษาความปลอดภัย', detail: 'บริการรักษาความปลอดภัยอาคาร', branch: 'สุวรรณภูมิ', startDate: '2026-08-02', endDate: '2027-08-01', notify: true, reminderDays: [30, 7], recipientIds: ['b'] },
-  { id: 'demo-11', companyName: 'บริษัทเครื่องมือ จำกัด', documentNumber: 'DOC-011', name: 'ใบรับรองอุปกรณ์', detail: 'สอบเทียบเครื่องมือวัดประจำปี', branch: 'ชลบุรี', startDate: '2026-09-02', endDate: '2027-09-01', notify: true, reminderDays: [30, 7], recipientIds: ['a'] },
-  { id: 'demo-12', companyName: 'บริษัทสะอาด จำกัด', documentNumber: 'DOC-012', name: 'สัญญาบริการทำความสะอาด', detail: 'บริการทำความสะอาดสำนักงาน', branch: 'นวนคร', startDate: '2026-11-02', endDate: '2027-11-01', notify: true, reminderDays: [30, 7], recipientIds: ['a', 'b'] },
+  { id: 'demo-01', companyName: 'บริษัทตัวอย่าง จำกัด', documentNumber: 'DOC-001', documentType: 'ประกันภัย', location: 'ลานจอดรถชลบุรี', budget: 645.21, name: 'พ.ร.บ.', detail: 'ต่อ พ.ร.บ. รถยนต์', branch: 'ชลบุรี', startDate: '2026-12-12', endDate: '2027-06-05', notify: true, reminderDays: [30, 7], recipientIds: ['a'] },
+  { id: 'demo-02', companyName: 'บริษัทกลาง จำกัด', documentNumber: 'DOC-002', documentType: 'ประกันภัย', location: 'สำนักงานนวนคร', budget: 18500, name: 'ประกันภัยรถยนต์', detail: 'ประกันภัยรถส่วนกลาง ชั้น 1', branch: 'นวนคร', startDate: '2026-05-05', endDate: '2027-05-04', notify: true, reminderDays: [30, 7], recipientIds: ['a', 'b'] },
+  { id: 'demo-03', companyName: 'บริษัทสุวรรณภูมิ จำกัด', documentNumber: 'DOC-003', documentType: 'ใบอนุญาต', location: 'สำนักงานสุวรรณภูมิ', budget: 5000, name: 'ใบอนุญาตประกอบกิจการ', detail: 'ใบอนุญาตสำนักงานสาขาสุวรรณภูมิ', branch: 'สุวรรณภูมิ', startDate: '2026-05-06', endDate: '2027-05-05', notify: true, reminderDays: [30, 7], recipientIds: ['b'] },
+  { id: 'demo-04', companyName: 'บริษัทชลบุรี จำกัด', documentNumber: 'DOC-004', documentType: 'สัญญา', location: 'อาคารสำนักงานชลบุรี', budget: 240000, name: 'สัญญาเช่าอาคาร', detail: 'สัญญาเช่าสำนักงานชลบุรี', branch: 'ชลบุรี', startDate: '2026-05-11', endDate: '2027-05-10', notify: true, reminderDays: [30, 15, 7], recipientIds: ['a'] },
+  { id: 'demo-05', companyName: 'บริษัทความปลอดภัย จำกัด', documentNumber: 'DOC-005', documentType: 'ใบรับรอง', location: 'คลังสินค้าสุวรรณภูมิ', budget: 12000, name: 'ใบรับรองความปลอดภัย', detail: 'ตรวจสอบระบบป้องกันอัคคีภัย', branch: 'สุวรรณภูมิ', startDate: '2026-05-16', endDate: '2027-05-15', notify: true, reminderDays: [30, 7], recipientIds: ['b'] },
+  { id: 'demo-06', companyName: 'บริษัทไอที จำกัด', documentNumber: 'DOC-006', documentType: 'สัญญา', location: 'สำนักงานนวนคร', budget: 36000, name: 'สัญญาบริการอินเทอร์เน็ต', detail: 'บริการอินเทอร์เน็ตสำนักงาน', branch: 'นวนคร', startDate: '2026-05-26', endDate: '2027-05-25', notify: true, reminderDays: [30, 7], recipientIds: ['a'] },
+  { id: 'demo-07', companyName: 'บริษัททรัพย์สิน จำกัด', documentNumber: 'DOC-007', documentType: 'ประกันภัย', location: 'คลังสินค้าชลบุรี', budget: 45000, name: 'ประกันอัคคีภัย', detail: 'ประกันภัยอาคารและทรัพย์สิน', branch: 'ชลบุรี', startDate: '2026-06-21', endDate: '2027-06-20', notify: true, reminderDays: [30, 7], recipientIds: ['a', 'b'] },
+  { id: 'demo-08', companyName: 'บริษัทบำรุงรักษา จำกัด', documentNumber: 'DOC-008', documentType: 'สัญญา', location: 'อาคารสำนักงานนวนคร', budget: 28000, name: 'สัญญาบำรุงรักษา', detail: 'บำรุงรักษาเครื่องปรับอากาศ', branch: 'นวนคร', startDate: '2026-07-02', endDate: '2027-07-01', notify: true, reminderDays: [30, 7], recipientIds: ['a'] },
+  { id: 'demo-09', companyName: 'บริษัทป้าย จำกัด', documentNumber: 'DOC-009', documentType: 'ใบอนุญาต', location: 'หน้าสำนักงานสุวรรณภูมิ', budget: 3200, name: 'ใบอนุญาตป้าย', detail: 'ใบอนุญาตป้ายหน้าสำนักงาน', branch: 'สุวรรณภูมิ', startDate: '2026-07-16', endDate: '2027-07-15', notify: false, reminderDays: [30, 7], recipientIds: ['b'] },
+  { id: 'demo-10', companyName: 'บริษัทบริการ จำกัด', documentNumber: 'DOC-010', documentType: 'สัญญา', location: 'สำนักงานสุวรรณภูมิ', budget: 180000, name: 'สัญญารักษาความปลอดภัย', detail: 'บริการรักษาความปลอดภัยอาคาร', branch: 'สุวรรณภูมิ', startDate: '2026-08-02', endDate: '2027-08-01', notify: true, reminderDays: [30, 7], recipientIds: ['b'] },
+  { id: 'demo-11', companyName: 'บริษัทเครื่องมือ จำกัด', documentNumber: 'DOC-011', documentType: 'ใบรับรอง', location: 'ห้องปฏิบัติการชลบุรี', budget: 9500, name: 'ใบรับรองอุปกรณ์', detail: 'สอบเทียบเครื่องมือวัดประจำปี', branch: 'ชลบุรี', startDate: '2026-09-02', endDate: '2027-09-01', notify: true, reminderDays: [30, 7], recipientIds: ['a'] },
+  { id: 'demo-12', companyName: 'บริษัทสะอาด จำกัด', documentNumber: 'DOC-012', documentType: 'สัญญา', location: 'สำนักงานนวนคร', budget: 96000, name: 'สัญญาบริการทำความสะอาด', detail: 'บริการทำความสะอาดสำนักงาน', branch: 'นวนคร', startDate: '2026-11-02', endDate: '2027-11-01', notify: true, reminderDays: [30, 7], recipientIds: ['a', 'b'] },
 ];

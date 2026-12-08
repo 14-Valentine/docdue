@@ -86,10 +86,10 @@ function readWriteResponse(response) {
   return data;
 }
 
-export async function saveDocument({ requestId, record, attachment }, options = {}) {
-  let change;
-  if (attachment?.action === 'remove') change = { action: 'remove' };
-  if (attachment?.action === 'replace') {
+async function encodeAttachment(attachment) {
+  if (!attachment) return undefined;
+  if (attachment.action === 'remove') return { action: 'remove' };
+  if (attachment.action === 'replace') {
     const file = attachment.file;
     const base64 = await new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -97,8 +97,13 @@ export async function saveDocument({ requestId, record, attachment }, options = 
       reader.onerror = reader.onabort = () => reject(new Error('อ่านไฟล์จากเครื่องไม่สำเร็จ กรุณาเลือกไฟล์อีกครั้ง'));
       reader.readAsDataURL(file);
     });
-    change = { action: 'replace', name: file.name, base64 };
+    return { action: 'replace', name: file.name, base64 };
   }
+  return undefined;
+}
+
+export async function saveDocument({ requestId, record, attachment }, options = {}) {
+  const change = await encodeAttachment(attachment);
   const serverOptions = change?.action === 'replace' && options.timeoutMs === undefined
     ? { ...options, timeoutMs: defaultTimeoutMs(90000) }
     : options;
@@ -114,6 +119,7 @@ export async function openDocumentAttachment(id, options = {}) {
     throw new Error('เปิดไฟล์แนบไม่สำเร็จ กรุณาลองอีกครั้ง');
   }
   if (response?.error?.code === 'ACCESS_DENIED') throw new Error('บัญชีนี้ไม่มีสิทธิ์เปิดไฟล์แนบ');
+  if (response?.error?.code === 'NOT_FOUND') throw new Error('ไม่พบไฟล์แนบนี้หรือรายการถูกนำออกแล้ว');
   const file = response?.data;
   if (!response?.ok || typeof file?.name !== 'string' || typeof file.base64 !== 'string' || file.base64.length > 6990508 ||
       file.base64.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(file.base64) ||
@@ -130,12 +136,16 @@ export async function openDocumentAttachment(id, options = {}) {
   }
 }
 
-export async function closeDocument({ requestId, id, revision }, options = {}) {
-  return readWriteResponse(await callServer('closeDocument', { requestId, id, revision }, options));
+export async function closeDocument({ requestId, id, revision, closeNote }, options = {}) {
+  return readWriteResponse(await callServer('closeDocument', { requestId, id, revision, ...(closeNote === undefined ? {} : { closeNote }) }, options));
 }
 
-export async function renewDocument({ requestId, id, revision, record }, options = {}) {
-  return readWriteResponse(await callServer('renewDocument', { requestId, id, revision, record }, options));
+export async function renewDocument({ requestId, id, revision, record, attachment }, options = {}) {
+  const change = await encodeAttachment(attachment);
+  const serverOptions = change?.action === 'replace' && options.timeoutMs === undefined
+    ? { ...options, timeoutMs: defaultTimeoutMs(90000) }
+    : options;
+  return readWriteResponse(await callServer('renewDocument', { requestId, id, revision, record, ...(change ? { attachment: change } : {}) }, serverOptions));
 }
 
 export async function listArchivedDocuments({ search, offset }, options = {}) {
@@ -148,10 +158,11 @@ export async function listArchivedDocuments({ search, offset }, options = {}) {
   }
   const data = response.data;
   const validOffset = data?.nextOffset === null || (Number.isSafeInteger(data?.nextOffset) && data.nextOffset === offset + 50);
-  if (!validOffset || !Array.isArray(data?.records) || data.records.length > 50 || data.records.some(record =>
+  const validTotal = data?.total === undefined || (Number.isSafeInteger(data.total) && data.total >= 0);
+  if (!validOffset || !validTotal || !Array.isArray(data?.records) || data.records.length > 50 || data.records.some(record =>
     !record || ['id', 'name', 'detail', 'branch'].some(key => typeof record[key] !== 'string' || !record[key]) ||
     (record.expiryMode === 'undated' ? record.endDate !== '' : typeof record.endDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(record.endDate)) ||
-    ['companyName', 'documentNumber'].some(key => record[key] !== undefined && typeof record[key] !== 'string')
+    ['companyName', 'documentNumber', 'closeNote', 'closedAt'].some(key => record[key] !== undefined && typeof record[key] !== 'string')
   )) throw new Error(failureMessage);
   return data;
 }
