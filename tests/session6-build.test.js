@@ -54,6 +54,21 @@ test('browser source binds email-recipient saves, refreshes bootstrap, and prese
   assert.match(css, /scroll-padding-top: 112px/);
 });
 
+test('attachment dialogs stay lifted, reset on record changes, and archived create returns to active records', async () => {
+  const { source } = await buildInput();
+  assert.match(source, /function AttachmentDialog\(\{ record, standalone = false, onClose \}\)/);
+  assert.match(source, /\}, \[record\.id, attachmentName, attachmentSize, record\.demoFile\]\);/);
+  assert.match(source, /return \(\) => \{ current = false; if \(url\) URL\.revokeObjectURL\(url\); \};/);
+  assert.match(source, /openAttachment: setAttachmentTarget/);
+  assert.match(source, /attachmentTarget && <AttachmentDialog record=\{attachmentTarget\} onClose=\{\(\) => setAttachmentTarget\(null\)\} \/>/);
+  assert.match(source, /globalThis\.DOCDUE_ATTACHMENT_ID/);
+  assert.match(source, /<AttachmentButton record=\{reportAttachment\} standalone \/>/);
+  assert.equal((source.match(/if \(!draft\.id && showArchived\) setShowArchived\(false\);/g) || []).length, 2);
+  const css = await readFile(new URL('../src/styles.css', import.meta.url), 'utf8');
+  assert.match(css, /@media \(max-width: 820px\) \{\s*\.dashboard-filters, \.dashboard-filters\.has-clear \{ grid-template-columns: repeat\(3, minmax\(0, 1fr\)\); \}/);
+  assert.match(css, /@media \(max-width: 600px\) \{\s*\.dashboard-filters, \.dashboard-filters\.has-clear \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); \}/);
+});
+
 test('public privacy notice states actual data use and does not expose live identifiers', async () => {
   const page = await readFile(new URL('../apps-script/PrivacyPolicy.html', import.meta.url), 'utf8');
   assert.match(page, /EPE Packaging \(Thailand\) Co\.,Ltd/);

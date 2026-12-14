@@ -320,6 +320,7 @@ test('attachment-service manifest requests only least-privilege Drive scopes', a
 test('attachment-service reads media through Drive REST and rejects non-200 responses', async () => {
   const serviceSource = await fs.readFile(new URL('../apps-script/attachment-service/Code.gs', import.meta.url), 'utf8');
   assert.doesNotMatch(serviceSource, /DriveApp/);
+  assert.match(serviceSource, /encodeURIComponent\(fileId\)/);
   const requests = [];
   let response = { getResponseCode: () => 500 };
   const service = {
@@ -338,8 +339,12 @@ test('attachment-service reads media through Drive REST and rejects non-200 resp
   assert.equal(requests[0].options.method, 'get');
   assert.equal(requests[0].options.muteHttpExceptions, true);
   assert.equal(requests[0].options.headers.Authorization, 'Bearer fixture-oauth-token');
+  response = { getResponseCode: () => 200, getContent: () => Buffer.from('%PDF-1.') };
+  assert.throws(() => service.readAttachmentFile_('folder', 'file-1'), error => error.safeCode === 'ATTACHMENT_UNAVAILABLE');
+  assert.equal(requests.length, 2);
   response = { getResponseCode: () => 200, getContent: () => Buffer.from('%PDF-1.7') };
   assert.equal(service.readAttachmentFile_('folder', 'file-1').base64, Buffer.from('%PDF-1.7').toString('base64'));
+  assert.equal(requests.length, 3);
 });
 test('setupAttachmentStorage_ creates the private folder and ledger once and fails closed for non-owners', async () => {
   const serviceSource = await fs.readFile(new URL('../apps-script/attachment-service/Code.gs', import.meta.url), 'utf8');
@@ -411,9 +416,42 @@ test('setupAttachmentStorage_ creates the private folder and ledger once and fai
   assert.equal(second.ledgerId, first.ledgerId);
   assert.equal(driveFiles.size, 2);
 
+  service.LockService = { getScriptLock: () => ({ tryLock: () => false, releaseLock() {} }) };
+  assert.throws(() => service.setupAttachmentStorage_(), error => error.safeCode === 'ATTACHMENT_UNAVAILABLE');
+  assert.equal(driveFiles.size, 2);
+  service.LockService = { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) };
+
+  properties.DOCDUE_ATTACHMENT_FOLDER_ID = 'missing-folder';
+  properties.DOCDUE_ATTACHMENT_LEDGER_ID = 'missing-ledger';
+  const recovered = service.setupAttachmentStorage_();
+  assert.equal(recovered.createdFolder, true);
+  assert.equal(recovered.createdLedger, true);
+  assert.equal(recovered.folderId, 'folder-3');
+  assert.equal(recovered.ledgerId, 'ledger-4');
+  assert.equal(properties.DOCDUE_ATTACHMENT_FOLDER_ID, 'folder-3');
+  assert.equal(properties.DOCDUE_ATTACHMENT_LEDGER_ID, 'ledger-4');
+
+  ledgerBooks.set('ledger-4', makeLedgerBook());
+  const missingTab = service.setupAttachmentStorage_();
+  assert.equal(missingTab.createdFolder, false);
+  assert.equal(missingTab.createdLedger, true);
+  assert.equal(missingTab.folderId, 'folder-3');
+  assert.equal(missingTab.ledgerId, 'ledger-5');
+  assert.equal(properties.DOCDUE_ATTACHMENT_LEDGER_ID, 'ledger-5');
+  assert.deepEqual(Array.from(ledgerBooks.get('ledger-5').getSheetByName('Attachments').getRange(1, 1, 1, header.length).getValues()[0]), header);
+
+  ledgerBooks.get('ledger-5').getSheetByName('Attachments').getRange(1, 1, 1, header.length).setValues([header.map(() => 'wrong')]);
+  const wrongHeader = service.setupAttachmentStorage_();
+  assert.equal(wrongHeader.createdFolder, false);
+  assert.equal(wrongHeader.createdLedger, true);
+  assert.equal(wrongHeader.folderId, 'folder-3');
+  assert.equal(wrongHeader.ledgerId, 'ledger-6');
+  assert.equal(properties.DOCDUE_ATTACHMENT_LEDGER_ID, 'ledger-6');
+  assert.deepEqual(Array.from(ledgerBooks.get('ledger-6').getSheetByName('Attachments').getRange(1, 1, 1, header.length).getValues()[0]), header);
+
   service.Session = { getEffectiveUser: () => ({ getEmail: () => 'editor@example.com' }) };
   assert.throws(() => service.setupAttachmentStorage_(), error => error.safeCode === 'CONFIG_REQUIRED');
-  assert.equal(driveFiles.size, 2);
+  assert.equal(driveFiles.size, 6);
   properties.SPREADSHEET_ID = '';
   service.Session = { getEffectiveUser: () => ({ getEmail: () => 'owner@example.com' }) };
   assert.throws(() => service.setupAttachmentStorage_(), error => error.safeCode === 'CONFIG_REQUIRED');
@@ -1689,6 +1727,33 @@ test('a DATA_INVALID queue row fails once and does not block daily Auto-Archive'
   assert.equal(properties.DOCDUE_NOTIFICATION_RUN_FINISHED, today);
 });
 
+test('a mixed DATA_INVALID and healthy queue row reports partial failure and finishes on the next tick', () => {
+  const { context, tables, run, rows, mailCalls, properties } = reminders();
+  attachArchiveMock(context);
+  save(context, 700, draft({ notify: true, recipientIds: ['person-1'] }));
+  save(context, 701, draft({ documentNumber: 'DOC-200', notify: true, recipientIds: ['person-1'] }));
+  context.installNotificationTrigger_();
+  context.beforeWrite = (name, row) => {
+    if (name === 'NotificationRunQueue' && row > 1) {
+      context.beforeWrite = undefined;
+      tables.Documents[2][9] = 'broken';
+    }
+  };
+  const report = run();
+  assert.equal(report.status, 'partial_failure');
+  assert.equal(report.outcomes.accepted, 1);
+  assert.equal(report.outcomes.failed, 1);
+  assert.equal(mailCalls.length, 1);
+  assert.deepEqual(rows('NotificationRunQueue').map(row => row.state).sort(), ['accepted', 'failed']);
+  assert.equal(properties.DOCDUE_ARCHIVE_LAST_CHECK, report.checkDate);
+  assert.equal(properties.DOCDUE_NOTIFICATION_RUN_FINISHED, undefined);
+  const finish = run('2027-05-29T01:20:00Z');
+  assert.equal(finish.status, 'checked');
+  assert.equal(finish.outcomes.failed, undefined);
+  assert.equal(properties.DOCDUE_NOTIFICATION_RUN_FINISHED, report.checkDate);
+  assert.equal(mailCalls.length, 1);
+});
+
 test('mail authorization failures wait for owner repair', () => {
   const permission = reminders();
   permission.create();
@@ -1879,6 +1944,23 @@ test('deferred rows are revalidated and old queues do not send after midnight', 
   assert.equal(run('2027-05-29T17:00:00Z').status, 'outside_window');
   assert.equal(run('2027-05-30T01:00:00Z').outcomes.accepted, undefined);
   assert.equal(tables.NotificationRunQueue.length, 1);
+});
+
+test('quota-deferred queue rows are rebuilt and do not send after midnight', () => {
+  const quota = reminders({ mailQuota: 0 });
+  const doc = quota.create();
+  quota.context.installNotificationTrigger_();
+  const deferred = quota.run();
+  assert.equal(deferred.status, 'deferred');
+  assert.equal(quota.rows('NotificationRunQueue')[0].state, 'pending');
+  assert.equal(quota.mailCalls.length, 0);
+  assert.equal(quota.context.closeDocument({ requestId: requestId(702), id: doc.id, revision: doc.revision, closeNote: 'Closed before quota reset' }).ok, true);
+  quota.setMailQuota(1);
+  const next = quota.run('2027-05-30T01:15:00Z');
+  assert.equal(next.outcomes.accepted, undefined);
+  assert.equal(quota.mailCalls.length, 0);
+  assert.equal(quota.tables.NotificationRunQueue.length, 1);
+  assert.equal(quota.properties.DOCDUE_NOTIFICATION_RUN_FINISHED, next.checkDate);
 });
 
 test('a failed queue checkpoint reuses the accepted attempt instead of sending again', () => {
@@ -2762,6 +2844,45 @@ test('compactSheetRows_ rewrites all remaining rows atomically without clearCont
   assert.deepEqual(tables.AuditLog.slice(1).map(row => row[0]).filter(Boolean), ['audit-1', 'audit-3']);
   assert.deepEqual(tables.AuditLog[3], Array(tables.AuditLog[0].length).fill(''));
   assert.deepEqual(tables.AuditLog[4], Array(tables.AuditLog[0].length).fill(''));
+});
+
+test('compactSheetRows_ clears all data rows in one write and is a no-op on an empty table', () => {
+  const iso = '2026-01-01T00:00:00.000Z';
+  const { context, tables, writes } = environment({
+    alter: t => {
+      for (let index = 1; index <= 4; index++) {
+        t.AuditLog.push([`audit-${index}`, 'doc-1', 'update', '', '{}', 'owner@example.com', iso]);
+      }
+    },
+  });
+  const book = context.SpreadsheetApp.openById();
+  const sheet = book.getSheetByName('AuditLog');
+  let maxRows = 3;
+  const order = [];
+  sheet.getMaxRows = () => maxRows;
+  sheet.insertRowsAfter = (after, count) => { order.push(['insert', after, count]); maxRows += count; };
+  const getRange = sheet.getRange.bind(sheet);
+  sheet.getRange = (...args) => {
+    const range = getRange(...args);
+    const setValues = range.setValues.bind(range);
+    range.setValues = values => { order.push(['set', args[0], values.length]); return setValues(values); };
+    return range;
+  };
+  const before = writes.length;
+  context.compactSheetRows_(book, sheet, 'AuditLog', []);
+  assert.deepEqual(order, [['insert', 3, 2], ['set', 2, 4]]);
+  assert.deepEqual(writes.slice(before), [{ name: 'AuditLog', row: 2, column: 1 }]);
+  assert.equal(sheet.getLastRow(), 1);
+  assert.deepEqual(tables.AuditLog[0], Array.from(context.DOCDUE_SCHEMA_.AuditLog));
+  assert.ok(tables.AuditLog.slice(1).every(row => Array.isArray(row) && row.every(value => value === '')));
+
+  const empty = environment();
+  const emptyBook = empty.context.SpreadsheetApp.openById();
+  const emptySheet = emptyBook.getSheetByName('AuditLog');
+  const emptyBefore = empty.writes.length;
+  empty.context.compactSheetRows_(emptyBook, emptySheet, 'AuditLog', []);
+  assert.equal(empty.writes.length, emptyBefore);
+  assert.equal(emptySheet.getLastRow(), 1);
 });
 
 test('archiveOldLogs_ is lazy when no rows qualify and supports dryRun', () => {
