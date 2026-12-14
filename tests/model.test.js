@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEMO_RECORDS, MAX_BUDGET, daysLeft, formatDate, formatDocumentTitle, formatBudget, formatBudgetSatang, formatExpiryMonth, getStatus, getAlertRisks, summarize, summarizeRisks, summarizeBudgets, buildExpiryTimeline, filterRecords, validateRecord, startYear } from '../src/model.js';
+import { DEMO_RECORDS, MAX_BUDGET, daysLeft, formatDate, formatDocumentTitle, formatBudget, formatBudgetSatang, formatExpiryMonth, getStatus, getAlertRisks, summarize, summarizeRisks, summarizeBudgets, buildExpiryTimeline, filterRecords, validateRecord, startYear, buildRecordIndex, documentTypeKey } from '../src/model.js';
 
 test('search, inclusive date bounds, branch/status filters, and both sort directions compose', () => {
   const rows = [
@@ -161,6 +161,30 @@ test('summarizeRisks, summarizeBudgets, buildExpiryTimeline, and drill-down filt
 
   const timeline6 = buildExpiryTimeline(rows, '2027-11-06', 6);
   assert.deepEqual(timeline6.map(b => b.key), ['2027-11', '2027-12', '2028-01', '2028-02', '2028-03', '2028-04']);
+});
+
+test('record index precomputes status, remaining days, search keys, year, and type without changing results', () => {
+  const today = '2027-05-06';
+  const index = buildRecordIndex(DEMO_RECORDS, today);
+  const first = DEMO_RECORDS[0];
+  assert.deepEqual(index.get(first.id), {
+    status: 'soon',
+    days: 30,
+    searchKey: `${first.companyName} ${first.documentNumber} ${first.name} ${first.detail}`.toLocaleLowerCase('th'),
+    year: '2569',
+    typeKey: documentTypeKey(first.documentType),
+  });
+  const undated = { id: 'undated', name: 'U', detail: '', branch: 'นวนคร', expiryMode: 'undated', startDate: '', endDate: '', notify: false, reminderDays: [], recipientIds: [] };
+  assert.equal(buildRecordIndex([undated], today).get('undated').days, null);
+
+  const filters = { search: 'พ.ร.บ.', status: 'soon', year: '2569', documentType: 'ประกันภัย', sort: 'desc', today };
+  assert.deepEqual(filterRecords(DEMO_RECORDS, { ...filters, index }).map(record => record.id), filterRecords(DEMO_RECORDS, filters).map(record => record.id));
+  assert.deepEqual(summarize(DEMO_RECORDS, today, index), summarize(DEMO_RECORDS, today));
+  assert.deepEqual(summarizeBudgets(DEMO_RECORDS, today, index), summarizeBudgets(DEMO_RECORDS, today));
+  assert.deepEqual(buildExpiryTimeline(DEMO_RECORDS, today, 6, index), buildExpiryTimeline(DEMO_RECORDS, today, 6));
+
+  const reversed = [...DEMO_RECORDS].reverse();
+  assert.deepEqual(filterRecords(reversed, { skipSort: true }).map(record => record.id), reversed.map(record => record.id));
 });
 
 test('validateRecord guards non-array recipientIds and budget helpers ignore whitespace strings', () => {

@@ -6,7 +6,9 @@ const root = new URL('../', import.meta.url);
 const installFiles = ['Code.gs', 'Index.html', 'PrivacyPolicy.html', 'appsscript.json'];
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 export async function buildInput() {
-  const [model, api, main, recipientsDialog, css] = await Promise.all(['src/model.js', 'src/api.js', 'src/main.jsx', 'src/RecipientsDialog.jsx', 'src/styles.css'].map(async path => (await fs.readFile(new URL(path, root), 'utf8')).replace(/\r\n/g, '\n')));
+  const [model, api, main, recipientsDialog, rawCss] = await Promise.all(['src/model.js', 'src/api.js', 'src/main.jsx', 'src/RecipientsDialog.jsx', 'src/styles.css'].map(async path => (await fs.readFile(new URL(path, root), 'utf8')).replace(/\r\n/g, '\n')));
+  const { transform } = await import('esbuild');
+  const css = (await transform(rawCss, { loader: 'css', minify: true })).code;
   const demoStart = model.indexOf('export const DEMO_RECORDS');
   const demoAdapterStart = api.indexOf("  if (mode === 'demo') {");
   const liveAdapterStart = api.indexOf("  if (mode !== 'live'");

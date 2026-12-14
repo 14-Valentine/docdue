@@ -11,5 +11,6 @@
     "https://www.googleapis.com/auth/spreadsheets",
     "https://www.googleapis.com/auth/userinfo.email"
   ],
+  "urlFetchWhitelist": ["https://www.googleapis.com/drive/v3/files/"],
   "webapp": { "executeAs": "USER_DEPLOYING", "access": "ANYONE_ANONYMOUS" }
 }

@@ -140,7 +140,7 @@ function setupDocDueReports_(webAppUrl, options) {
           var previousFilters = sheet.getRange(2, 1, 1, width).getValues()[0];
           var filters = headers.map(function (header) {
             var value = legacyRow2Formulas ? '' : previousFilters[legacyHeaders.indexOf(header)];
-            return typeof value === 'string' && /^[=']/.test(value) ? "'" + value : value;
+            return typeof value === 'string' && value && /^[\s'=+\-@]/.test(value) ? "'" + value : value;
           });
           var removed = ['', ''];
           // Update the headers, aligned filters, and array formula anchors together.

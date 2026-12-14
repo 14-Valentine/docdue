@@ -13,3 +13,4 @@ outputs/*
 *.log
 apps-script/deployment.json
 apps-script/script-properties.json
+outputs/qa-local-*/

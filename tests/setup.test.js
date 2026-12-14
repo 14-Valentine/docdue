@@ -235,6 +235,24 @@ test('report setup creates filterable Row 2 criteria, separates lifecycles, supp
   }
 });
 
+test('legacy Report migration escapes leading whitespace and formula-like filter text', () => {
+  const webApp = 'https://script.google.com/macros/s/test-deployment/exec';
+  const { context, tables } = setupEnvironment();
+  context.setupDocDueDatabase();
+  context.setupDocDueReports_(webApp);
+  const legacyHeaders = ['ปี', 'สาขา', 'ประเภท', 'เลขที่', 'บริษัท', 'ชื่อเอกสาร', 'สถานที่', 'วันที่เริ่มต้น', 'วันที่สิ้นสุด', 'ค่าใช้จ่าย/งบประมาณ', 'ไฟล์เอกสาร'];
+  const filters = legacyHeaders.map(() => '');
+  filters[0] = ' -2569';
+  filters[2] = '-danger';
+  const formulas = legacyHeaders.map((_, index) => '=LEGACY(' + index + ')');
+  tables.set('Report', [legacyHeaders, filters, formulas]);
+  context.setupDocDueReports_(webApp, { updateFormulas: true });
+  const migrated = tables.get('Report')[1];
+  assert.equal(migrated[0], "' -2569");
+  assert.equal(migrated[2], "'-danger");
+  assert.equal(migrated[5], '');
+});
+
 test('the original 11-column Report migrates only retained filters and clears old anchors', () => {
   const webApp = 'https://script.google.com/macros/s/test-deployment/exec';
   const { context, tables } = setupEnvironment();

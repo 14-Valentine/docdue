@@ -1,5 +1,6 @@
 export const DEMO_TODAY = '2027-05-06';
 export const MAX_BUDGET = 999999999999.99;
+export const RECORDS_PAGE_SIZE = 50;
 export const BRANCHES = ['นวนคร', 'สุวรรณภูมิ', 'ชลบุรี'];
 export const RECIPIENTS = [{ id: 'a', name: 'ผู้ดูแล A' }, { id: 'b', name: 'ผู้ดูแล B' }];
 export const STATUS = {
@@ -21,12 +22,37 @@ export function formatDocumentTitle(record) {
   return name || company;
 }
 
+const THAI_DATE_TIME_FORMAT = new Intl.DateTimeFormat('th-TH-u-ca-gregory', { timeZone: 'Asia/Bangkok', year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+export function formatThaiDateTime(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '' : THAI_DATE_TIME_FORMAT.format(date);
+}
+
+const BUDGET_FORMAT_0 = new Intl.NumberFormat('th-TH', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+const BUDGET_FORMAT_2 = new Intl.NumberFormat('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const DAY_MS_CACHE = new Map();
+const DAY_MS_CACHE_LIMIT = 512;
+
+function budgetFormatter(decimals) {
+  return decimals === 0 ? BUDGET_FORMAT_0 : BUDGET_FORMAT_2;
+}
+
+function parsedDayMs(value) {
+  const key = String(value);
+  if (DAY_MS_CACHE.has(key)) return DAY_MS_CACHE.get(key);
+  const parsed = Date.parse(`${key}T00:00:00Z`);
+  if (DAY_MS_CACHE.size >= DAY_MS_CACHE_LIMIT) DAY_MS_CACHE.clear();
+  DAY_MS_CACHE.set(key, parsed);
+  return parsed;
+}
+
 export function formatBudget(value) {
   if (value === '' || value === undefined || value === null || (typeof value === 'string' && !value.trim())) return '';
   const num = Number(value);
   if (!Number.isFinite(num)) return '';
-  const decimals = Number.isInteger(num) ? 0 : 2;
-  return new Intl.NumberFormat('th-TH', { minimumFractionDigits: decimals, maximumFractionDigits: decimals }).format(num);
+  return budgetFormatter(Number.isInteger(num) ? 0 : 2).format(num);
 }
 
 function budgetToSatang(value) {
@@ -39,14 +65,13 @@ function budgetToSatang(value) {
 export function formatBudgetSatang(satang) {
   const fraction = satang % 100n;
   const decimals = fraction === 0n ? 0 : 2;
-  const formatter = new Intl.NumberFormat('th-TH', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
-  return formatter.formatToParts(satang / 100n).map(part =>
+  return budgetFormatter(decimals).formatToParts(satang / 100n).map(part =>
     part.type === 'fraction' ? String(fraction).padStart(2, '0') : part.value
   ).join('');
 }
 
 export function daysLeft(endDate, today = DEMO_TODAY) {
-  return Math.round((Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000);
+  return Math.round((parsedDayMs(endDate) - parsedDayMs(today)) / 86400000);
 }
 
 export function getStatus(record, today = DEMO_TODAY) {
@@ -57,10 +82,10 @@ export function getStatus(record, today = DEMO_TODAY) {
   return remaining <= threshold ? 'soon' : 'normal';
 }
 
-export function summarize(records, today = DEMO_TODAY) {
+export function summarize(records, today = DEMO_TODAY, index = null) {
   return records.reduce((totals, record) => {
     totals.total += 1;
-    totals[getStatus(record, today)] += 1;
+    totals[index?.get(record.id)?.status ?? getStatus(record, today)] += 1;
     return totals;
   }, { total: 0, normal: 0, soon: 0, expired: 0, undated: 0 });
 }
@@ -73,6 +98,91 @@ export function startYear(date) {
 
 export function documentTypeKey(value) {
   return (value || '').trim().toLocaleLowerCase('th');
+}
+
+export function buildRecordIndex(records, today = DEMO_TODAY) {
+  const index = new Map();
+  for (const record of records) {
+    const status = getStatus(record, today);
+    index.set(record.id, {
+      status,
+      days: record.expiryMode === 'undated' ? null : daysLeft(record.endDate, today),
+      searchKey: `${record.companyName || ''} ${record.documentNumber || ''} ${record.name} ${record.detail}`.toLocaleLowerCase('th'),
+      year: String(startYear(record.startDate)),
+      typeKey: documentTypeKey(record.documentType),
+    });
+  }
+  return index;
+}
+
+export function buildRecipientMap(people) {
+  const map = new Map();
+  for (const person of Array.isArray(people) ? people : []) {
+    if (person && person.id !== undefined && person.id !== null) map.set(person.id, person.name);
+  }
+  return map;
+}
+
+export function paginateRecords(records, requestedPage = 1, pageSize = RECORDS_PAGE_SIZE) {
+  const list = Array.isArray(records) ? records : [];
+  const size = Math.max(1, Math.trunc(Number(pageSize)) || RECORDS_PAGE_SIZE);
+  const pageCount = Math.max(1, Math.ceil(list.length / size));
+  const page = Math.min(Math.max(1, Math.trunc(Number(requestedPage)) || 1), pageCount);
+  const start = (page - 1) * size;
+  return { page, pageCount, total: list.length, records: list.slice(start, start + size) };
+}
+
+export function syncRecordsPage(state, filterKey) {
+  return state && state.filterKey === filterKey ? state : { filterKey, page: 1 };
+}
+
+export function resolveRecordsPage(state, filterKey, pageCount = 1) {
+  const requested = syncRecordsPage(state, filterKey).page;
+  return Math.min(Math.max(1, Math.trunc(Number(requested)) || 1), Math.max(1, Math.trunc(Number(pageCount)) || 1));
+}
+
+export function lazyDraftSnapshot(draft, snapshot) {
+  return snapshot === undefined ? JSON.stringify(draft) : snapshot;
+}
+
+export function isDraftDirty(draftSnapshot, initialSnapshot, extraDay = '', attachmentChange = null) {
+  return draftSnapshot !== initialSnapshot || extraDay !== '' || attachmentChange !== null;
+}
+
+export function collectAddedDialogs(nodes) {
+  const dialogs = [];
+  const seen = new Set();
+  const add = dialog => {
+    if (!seen.has(dialog)) { seen.add(dialog); dialogs.push(dialog); }
+  };
+  for (const node of nodes || []) {
+    if (!node || node.nodeType !== 1) continue;
+    if (node.matches?.('dialog')) add(node);
+    for (const dialog of node.querySelectorAll?.('dialog') || []) add(dialog);
+  }
+  return dialogs;
+}
+
+export function observeDialogs({ root, observer, document: doc, onDialogs }) {
+  const observedDialogs = new WeakSet();
+  const observeDialog = dialog => {
+    if (observedDialogs.has(dialog)) return;
+    observedDialogs.add(dialog);
+    observer.observe(dialog, { attributes: true, attributeFilter: ['open'] });
+  };
+  const reportHost = () => onDialogs(Array.from(doc.querySelectorAll('dialog[open]')).at(-1) || null);
+  const handleMutations = mutations => {
+    for (const mutation of mutations) {
+      if (mutation.type !== 'childList') continue;
+      collectAddedDialogs(mutation.addedNodes).forEach(observeDialog);
+    }
+    doc.querySelectorAll('dialog').forEach(observeDialog);
+    reportHost();
+  };
+  observer.observe(root, { childList: true, subtree: true });
+  doc.querySelectorAll('dialog').forEach(observeDialog);
+  reportHost();
+  return handleMutations;
 }
 
 const THAI_MONTHS_SHORT = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
@@ -106,7 +216,7 @@ export function summarizeRisks(records, readyRecipientIds = null) {
   }, { notifyOff: 0, recipientIssue: 0, total: 0 });
 }
 
-export function summarizeBudgets(records, today = DEMO_TODAY) {
+export function summarizeBudgets(records, today = DEMO_TODAY, index = null) {
   let totalBudgetSatang = 0n;
   let budgetedCount = 0;
   let urgentBudgetSatang = 0n;
@@ -116,7 +226,7 @@ export function summarizeBudgets(records, today = DEMO_TODAY) {
     if (satang === null) continue;
     totalBudgetSatang += satang;
     budgetedCount += 1;
-    if (['expired', 'soon'].includes(getStatus(record, today))) {
+    if (['expired', 'soon'].includes(index?.get(record.id)?.status ?? getStatus(record, today))) {
       urgentBudgetSatang += satang;
       urgentBudgetedCount += 1;
     }
@@ -130,7 +240,7 @@ export function summarizeBudgets(records, today = DEMO_TODAY) {
   };
 }
 
-export function buildExpiryTimeline(records, today = DEMO_TODAY, months = 6) {
+export function buildExpiryTimeline(records, today = DEMO_TODAY, months = 6, index = null) {
   const base = typeof today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(today) ? today : DEMO_TODAY;
   const startYearNum = Number(base.slice(0, 4));
   const startMonthNum = Number(base.slice(5, 7)) - 1;
@@ -149,16 +259,19 @@ export function buildExpiryTimeline(records, today = DEMO_TODAY, months = 6) {
     const bucket = buckets.get(record.endDate.slice(0, 7));
     if (!bucket) continue;
     bucket.count += 1;
-    if (['expired', 'soon'].includes(getStatus(record, base))) bucket.urgentCount += 1;
+    if (['expired', 'soon'].includes(index?.get(record.id)?.status ?? getStatus(record, base))) bucket.urgentCount += 1;
     bucket.budgetSatang += budgetToSatang(record.budget) ?? 0n;
   }
   return ordered;
 }
 
-export function filterRecords(records, { branch = '', year = '', documentType = '', status = '', risk = '', expiryMonth = '', readyRecipientIds = null, search = '', from = '', to = '', dateField = 'endDate', sort = 'asc', today = DEMO_TODAY } = {}) {
+export function filterRecords(records, { branch = '', year = '', documentType = '', status = '', risk = '', expiryMonth = '', readyRecipientIds = null, search = '', from = '', to = '', dateField = 'endDate', sort = 'asc', today = DEMO_TODAY, index = null, skipSort = false } = {}) {
   const query = search.trim().toLocaleLowerCase('th');
-  return records.filter(record => {
-    const recordStatus = getStatus(record, today);
+  const yearQuery = year ? String(year) : '';
+  const typeQuery = documentType ? documentTypeKey(documentType) : '';
+  const filtered = records.filter(record => {
+    const cached = index?.get(record.id);
+    const recordStatus = cached?.status ?? getStatus(record, today);
     const statusMatch = !status || (status === 'urgent' ? (recordStatus === 'expired' || recordStatus === 'soon') : recordStatus === status);
     const recordRisk = risk ? getAlertRisks(record, readyRecipientIds) : null;
     const riskMatch = !risk || (risk === 'notify_off' ? recordRisk.notifyOff : risk === 'recipient_issue' ? recordRisk.recipientIssue : true);
@@ -170,12 +283,14 @@ export function filterRecords(records, { branch = '', year = '', documentType = 
       statusMatch &&
       riskMatch &&
       monthMatch &&
-      (!query || `${record.companyName || ''} ${record.documentNumber || ''} ${record.name} ${record.detail}`.toLocaleLowerCase('th').includes(query)) &&
-      (!year || String(startYear(record.startDate)) === String(year)) &&
-      (!documentType || documentTypeKey(record.documentType) === documentTypeKey(documentType)) &&
+      (!query || (cached?.searchKey ?? `${record.companyName || ''} ${record.documentNumber || ''} ${record.name} ${record.detail}`.toLocaleLowerCase('th')).includes(query)) &&
+      (!yearQuery || (cached?.year ?? String(startYear(record.startDate))) === yearQuery) &&
+      (!typeQuery || (cached?.typeKey ?? documentTypeKey(record.documentType)) === typeQuery) &&
       dateMatch
     );
-  }).sort((a, b) => {
+  });
+  if (skipSort) return filtered;
+  return filtered.sort((a, b) => {
     if (a.expiryMode === 'undated') return b.expiryMode === 'undated' ? 0 : 1;
     if (b.expiryMode === 'undated') return -1;
     return (sort === 'asc' ? 1 : -1) * a.endDate.localeCompare(b.endDate);

@@ -18,9 +18,16 @@ function environment({ email = 'owner@example.com', effective = email, propertie
   const mailCalls = [];
   const triggers = [];
   const logs = [];
+  const scriptCacheStore = new Map();
   const context = {
     Session: { getActiveUser: () => ({ getEmail: () => email }), getEffectiveUser: () => ({ getEmail: () => effective }) },
     PropertiesService: { getScriptProperties: () => ({ getProperty: name => props[name], setProperty: (name, value) => { props[name] = value; }, getProperties: () => ({ ...props }), deleteProperty: name => { delete props[name]; } }) },
+    CacheService: { getScriptCache: () => ({
+      get: key => scriptCacheStore.has(key) ? scriptCacheStore.get(key) : null,
+      put: (key, value) => { scriptCacheStore.set(key, String(value)); },
+      remove: key => { scriptCacheStore.delete(key); },
+      removeAll: keys => keys.forEach(key => scriptCacheStore.delete(key)),
+    }) },
     Utilities: { formatDate: (date, timeZone, format) => format === 'HH' ? new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', hourCycle: 'h23' }).format(date) : new Intl.DateTimeFormat('en-CA', { timeZone }).format(date), getUuid: () => `10000000-0000-4000-8000-${String(nextId++).padStart(12,'0')}`, DigestAlgorithm: { SHA_256: 'sha256' }, Charset: { UTF_8: 'UTF-8' }, computeDigest: (algorithm, value) => Array.from(createHash(algorithm).update(value, 'utf8').digest()).map(byte => byte > 127 ? byte - 256 : byte) },
     LockService: { getScriptLock: () => ({ tryLock: () => { if (locked) return false; locked = true; return true; }, hasLock: () => locked, releaseLock: () => { locked = false; } }) },
     HtmlService: { createHtmlOutputFromFile: fileName => ({ fileName, setTitle() { return this; }, addMetaTag() { return this; } }), createHtmlOutput: html => ({ html, setTitle() { return this; } }) },
@@ -98,7 +105,7 @@ function environment({ email = 'owner@example.com', effective = email, propertie
     flush() {},
     openById: () => book,
   };
-  return { context, tables, writes, clears, mailCalls, triggers, logs, reads: () => reads, setLocked: value => { locked = value; }, setMailQuota: value => { activeMailQuota = value; }, setMailFailure: value => { activeMailFailure = value; }, properties: props };
+  return { context, tables, writes, clears, mailCalls, triggers, logs, scriptCacheStore, reads: () => reads, setLocked: value => { locked = value; }, setMailQuota: value => { activeMailQuota = value; }, setMailFailure: value => { activeMailFailure = value; }, properties: props };
 }
 test('unknown and blank accounts are rejected before touching sheet tables', () => {
   for (const email of ['outsider@example.com', '']) {
@@ -230,11 +237,18 @@ test('the owner service stores attachments once and denies the same Editor after
     }),
     appendRow: row => entries.push(row),
   };
+  const nonces = new Map();
   const service = {
     PropertiesService: { getScriptProperties: () => ({ getProperty: name => ({
       DOCDUE_ATTACHMENT_SERVICE_SECRET: secret, SPREADSHEET_ID: 'book', DOCDUE_ATTACHMENT_FOLDER_ID: 'folder', DOCDUE_ATTACHMENT_LEDGER_ID: 'ledger',
     })[name] }) },
     Session: { getEffectiveUser: () => ({ getEmail: () => 'owner@example.com' }) },
+    CacheService: { getScriptCache: () => ({
+      get: key => nonces.has(key) ? nonces.get(key) : null,
+      put: (key, value) => { nonces.set(key, String(value)); },
+      remove: key => { nonces.delete(key); },
+      removeAll: keys => keys.forEach(key => nonces.delete(key)),
+    }) },
     Utilities: utilities,
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     SpreadsheetApp: { flush() {}, openById: id => id === 'ledger' ? { getSheetByName: () => sheet } : context.SpreadsheetApp.openById() },
@@ -291,6 +305,13 @@ test('the owner service stores attachments once and denies the same Editor after
   assert.match(lastMediaRequest.url, /\?alt=media$/);
   assert.equal(lastMediaRequest.options.headers.Authorization, 'Bearer fixture-oauth-token');
   const signedRead = lastEnvelope;
+  assert.equal(JSON.parse(service.doPost({ postData: { contents: signedRead } }).getContentText()).code, 'ACCESS_DENIED');
+  const staleRequest = JSON.parse(JSON.parse(signedRead).body);
+  staleRequest.jti = '30000000-0000-4000-8000-000000000001';
+  staleRequest.issuedAt = Date.now() - 61000;
+  const staleBody = JSON.stringify(staleRequest);
+  const staleEnvelope = JSON.stringify({ body: staleBody, mac: utilities.base64EncodeWebSafe(utilities.computeHmacSha256Signature(staleBody, secret)) });
+  assert.equal(JSON.parse(service.doPost({ postData: { contents: staleEnvelope } }).getContentText()).code, 'ACCESS_DENIED');
   const unsigned = JSON.parse(signedRead);
   unsigned.mac = 'wrong';
   assert.equal(JSON.parse(service.doPost({ postData: { contents: JSON.stringify(unsigned) } }).getContentText()).code, 'ACCESS_DENIED');
@@ -314,6 +335,7 @@ test('attachment-service manifest requests only least-privilege Drive scopes', a
   assert.ok(manifest.oauthScopes.includes('https://www.googleapis.com/auth/userinfo.email'));
   assert.ok(!manifest.oauthScopes.includes('https://www.googleapis.com/auth/drive'));
   assert.equal(manifest.dependencies.enabledAdvancedServices[0].userSymbol, 'Drive');
+  assert.deepEqual(manifest.urlFetchWhitelist, ['https://www.googleapis.com/drive/v3/files/']);
   assert.equal(manifest.webapp.executeAs, 'USER_DEPLOYING');
   assert.equal(manifest.webapp.access, 'ANYONE_ANONYMOUS');
 });
@@ -346,6 +368,147 @@ test('attachment-service reads media through Drive REST and rejects non-200 resp
   assert.equal(service.readAttachmentFile_('folder', 'file-1').base64, Buffer.from('%PDF-1.7').toString('base64'));
   assert.equal(requests.length, 3);
 });
+test('attachment rollback trashes the uploaded file and removes its ledger row idempotently', async () => {
+  const serviceSource = await fs.readFile(new URL('../apps-script/attachment-service/Code.gs', import.meta.url), 'utf8');
+  const fingerprint = 'c'.repeat(64);
+  const ledgerRequestId = requestId(830);
+  const entries = [['requestId', 'actor', 'fingerprint', 'fileId', 'createdAt'], [ledgerRequestId, 'second@example.com', fingerprint, 'file-1', new Date()]];
+  let deletedRow = -1;
+  let trashed = false;
+  const ledgerSheet = {
+    getLastRow: () => entries.length,
+    getRange: (row, _column, _height, width) => ({
+      getValues: () => [entries[row - 1].slice(0, width)],
+      createTextFinder: id => ({ matchEntireCell: () => ({ findNext: () => {
+        const index = entries.findIndex(entry => entry[0] === id);
+        return index === -1 ? null : { getRow: () => index + 1 };
+      } }) }),
+    }),
+    deleteRow: row => { deletedRow = row; entries.splice(row - 1, 1); },
+  };
+  const properties = {
+    DOCDUE_ATTACHMENT_SERVICE_SECRET: 'ab'.repeat(32),
+    SPREADSHEET_ID: 'book',
+    DOCDUE_ATTACHMENT_FOLDER_ID: 'folder',
+    DOCDUE_ATTACHMENT_LEDGER_ID: 'ledger',
+  };
+  const service = {
+    PropertiesService: { getScriptProperties: () => ({ getProperty: name => properties[name] }) },
+    Session: { getEffectiveUser: () => ({ getEmail: () => 'owner@example.com' }) },
+    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
+    SpreadsheetApp: { flush() {}, openById: id => id === 'ledger' ? { getSheetByName: () => ledgerSheet } : { getOwner: () => ({ getEmail: () => 'owner@example.com' }) } },
+    Drive: { Files: {
+      get: id => id === 'ledger'
+        ? { mimeType: 'application/vnd.google-apps.spreadsheet', ownedByMe: true, shared: false, trashed: false }
+        : { id, trashed: true },
+      update: (metadata, id) => { trashed = Boolean(metadata.trashed); return { id, ...metadata }; },
+    } },
+    Date, JSON, String, Error,
+  };
+  vm.runInNewContext(serviceSource, service);
+  const first = service.rollbackAttachment_(service.PropertiesService.getScriptProperties(), 'folder', { requestId: ledgerRequestId, actor: 'second@example.com', fingerprint });
+  assert.equal(first.removed, true);
+  assert.equal(first.fileId, 'file-1');
+  assert.equal(trashed, true);
+  assert.equal(deletedRow, 2);
+  const second = service.rollbackAttachment_(service.PropertiesService.getScriptProperties(), 'folder', { requestId: ledgerRequestId, actor: 'second@example.com', fingerprint });
+  assert.equal(second.removed, false);
+});
+
+test('attachment-service nonce claims are single-use and only skip enforcement when CacheService is absent', async () => {
+  const serviceSource = await fs.readFile(new URL('../apps-script/attachment-service/Code.gs', import.meta.url), 'utf8');
+  const claimed = new Map();
+  const service = {
+    CacheService: { getScriptCache: () => ({
+      get: key => claimed.has(key) ? claimed.get(key) : null,
+      put: (key, value) => { claimed.set(key, value); },
+    }) },
+    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
+  };
+  vm.runInNewContext(serviceSource, service);
+  assert.equal(service.claimAttachmentNonce_('30000000-0000-4000-8000-000000000000'), true);
+  assert.equal(service.claimAttachmentNonce_('30000000-0000-4000-8000-000000000000'), false);
+  const withoutCache = {};
+  vm.runInNewContext(serviceSource, withoutCache);
+  assert.equal(withoutCache.claimAttachmentNonce_('30000000-0000-4000-8000-000000000000'), true);
+});
+
+test('attachment nonce claims serialize interleaved doPost replays so only the first claim succeeds', async () => {
+  const serviceSource = await fs.readFile(new URL('../apps-script/attachment-service/Code.gs', import.meta.url), 'utf8');
+  const secret = '9a'.repeat(32);
+  const jti = '30000000-0000-4000-8000-0000000000aa';
+  const key = 'DOCDUE_ATTACHMENT_NONCE_' + jti;
+  const body = JSON.stringify({ operation: 'list', actor: 'owner@example.com', issuedAt: Date.now(), jti });
+  const envelope = JSON.stringify({ body, mac: Buffer.from(createHmac('sha256', secret).update(body).digest()).toString('base64url') });
+
+  // Baseline: the old unlocked check-and-set lets a replay that reads between
+  // get and put observe an empty cache, so both concurrent claims succeed.
+  const unlockedStore = new Map();
+  let unlockedStarted = false;
+  let unlockedReplay = null;
+  const unlockedClaim = () => {
+    if (unlockedStore.get(key)) return false;
+    if (!unlockedStarted) { unlockedStarted = true; unlockedReplay = unlockedClaim(); }
+    unlockedStore.set(key, '1');
+    return true;
+  };
+  assert.equal(unlockedClaim(), true);
+  assert.equal(unlockedReplay, true);
+  assert.equal(unlockedStore.get(key), '1');
+
+  // Fixed service: a replay arriving between get and put waits for the first
+  // claim to release the lock, then sees the nonce and is denied.
+  const nonces = new Map();
+  let lockHeld = false;
+  let queuedReplay = null;
+  let firstRead = true;
+  let replayResponse = null;
+  const service = {
+    PropertiesService: { getScriptProperties: () => ({ getProperty: name => ({
+      DOCDUE_ATTACHMENT_SERVICE_SECRET: secret, SPREADSHEET_ID: 'book', DOCDUE_ATTACHMENT_FOLDER_ID: 'folder',
+    })[name] }) },
+    Session: { getEffectiveUser: () => ({ getEmail: () => 'owner@example.com' }) },
+    CacheService: { getScriptCache: () => ({
+      get: name => {
+        if (name === key && firstRead) {
+          firstRead = false;
+          queuedReplay = () => { replayResponse = service.doPost({ postData: { contents: envelope } }); };
+        }
+        return nonces.has(name) ? nonces.get(name) : null;
+      },
+      put: (name, value) => { nonces.set(name, String(value)); },
+    }) },
+    Utilities: {
+      computeHmacSha256Signature: (value, keyValue) => createHmac('sha256', keyValue).update(value).digest(),
+      base64EncodeWebSafe: bytes => Buffer.from(bytes).toString('base64url'),
+    },
+    LockService: { getScriptLock: () => ({
+      tryLock: () => { if (lockHeld) return false; lockHeld = true; return true; },
+      releaseLock: () => {
+        lockHeld = false;
+        if (queuedReplay) { const run = queuedReplay; queuedReplay = null; run(); }
+      },
+    }) },
+    SpreadsheetApp: { openById: () => ({ getOwner: () => ({ getEmail: () => 'owner@example.com' }) }) },
+    Drive: { Files: {
+      get: id => {
+        if (id === 'folder') return { mimeType: 'application/vnd.google-apps.folder', ownedByMe: true, shared: false };
+        throw Error('missing');
+      },
+      list: () => ({ files: [] }),
+    } },
+    ContentService: { MimeType: { JSON: 'json' }, createTextOutput: text => ({ setMimeType: () => ({ getContentText: () => text }) }) },
+    Date, JSON, String, Number, Error,
+  };
+  vm.runInNewContext(serviceSource, service);
+  const first = JSON.parse(service.doPost({ postData: { contents: envelope } }).getContentText());
+  assert.equal(first.ok, true);
+  assert.ok(replayResponse);
+  assert.equal(JSON.parse(replayResponse.getContentText()).code, 'ACCESS_DENIED');
+  assert.equal(nonces.size, 1);
+  assert.equal(nonces.get(key), '1');
+});
+
 test('setupAttachmentStorage_ creates the private folder and ledger once and fails closed for non-owners', async () => {
   const serviceSource = await fs.readFile(new URL('../apps-script/attachment-service/Code.gs', import.meta.url), 'utf8');
   const properties = { SPREADSHEET_ID: 'book' };
@@ -465,6 +628,7 @@ test('Apps Script manifest keeps the application private by default and exposes 
   assert.ok(manifest.oauthScopes.includes('https://www.googleapis.com/auth/script.scriptapp'));
   assert.ok(manifest.oauthScopes.includes('https://www.googleapis.com/auth/script.send_mail'));
   assert.ok(!manifest.oauthScopes.some(scope => /drive/.test(scope)));
+  assert.deepEqual(manifest.urlFetchWhitelist, ['https://script.google.com/macros/s/']);
   const { context, reads, mailCalls, writes } = environment({ email: '' });
   for (const result of [context.getBootstrap(), context.saveDocument({}), context.renewDocument({}), context.getDocumentHistory('doc-1'), context.closeDocument({}), context.saveRecipient({}), context.sendEmailTest({})]) {
     assert.equal(result.error.code, 'ACCESS_DENIED');
@@ -597,6 +761,24 @@ test('recipient emails are validated, case-insensitively unique, and omitted fro
     emailAction: 'set', email: 'invalid-address',
   }).error.code, 'VALIDATION_FAILED');
   assert.equal(tables.Recipients.length, 2);
+});
+
+test('single-line fields reject control characters while multi-line notes keep newlines and emails reject separators', () => {
+  const { context, tables } = environment();
+  let n = 1100;
+  for (const [field, value] of [['companyName', 'ACME\r'], ['documentNumber', 'DOC\n1'], ['name', 'Name\u0007'], ['branch', 'ชลบุรี\t']]) {
+    assert.equal(save(context, n++, draft({ [field]: value })).error.code, 'VALIDATION_FAILED', field);
+  }
+  assert.equal(tables.Documents.length, 1);
+  const multiline = save(context, n++, draft({ detail: 'line 1\nline 2' }));
+  assert.equal(multiline.ok, true, JSON.stringify(multiline));
+  assert.equal(multiline.data.records[0].detail, 'line 1\nline 2');
+  assert.equal(save(context, n++, draft({ detail: 'line 1\rline 2' })).error.code, 'VALIDATION_FAILED');
+  assert.equal(context.closeDocument({ requestId: requestId(n++), id: multiline.data.records[0].id, revision: 1, closeNote: 'note 1\nnote 2' }).ok, true);
+  assert.equal(context.saveRecipient({ requestId: requestId(n++), name: 'recipient\nname', active: false }).error.code, 'VALIDATION_FAILED');
+  for (const email of ['a<b@example.com', 'a>b@example.com', 'a,b@example.com', 'a;b@example.com', 'a"b@example.com', 'a\tb@example.com']) {
+    assert.equal(context.saveRecipient({ requestId: requestId(n++), name: 'Recipient', active: false, emailAction: 'set', email }).error.code, 'VALIDATION_FAILED', email);
+  }
 });
 
 test('bootstrap rejects malformed or duplicate email addresses from legacy sheet edits', () => {
@@ -1910,24 +2092,24 @@ test('initial contention preserves the morning run and the queue continues later
 });
 
 test('contested or time-limited queue rows stay pending while other recipients continue', () => {
-  const { context, create, run, mailCalls, tables, firstTarget, secondTarget } = reminders();
+  const { context, create, run, mailCalls, tables, firstTarget, secondTarget, setLocked } = reminders();
   const doc = create({ recipientIds: ['person-1', 'person-2'] });
   context.installNotificationTrigger_();
-  const getLock = context.LockService.getScriptLock;
-  let calls = 0;
-  context.LockService.getScriptLock = () => ++calls === 2 ? { tryLock: () => false } : getLock();
+  // Batched lock acquisition means trigger invocations contend as a unit.
+  setLocked(true);
   const first = run();
   assert.equal(first.outcomes.busy, 1);
-  assert.equal(first.outcomes.accepted, 1);
-  assert.deepEqual(mailCalls.map(call => call.to), [secondTarget]);
-  assert.equal(tables.NotificationRunQueue[1][5], 'pending');
+  assert.equal(mailCalls.length, 0);
+  assert.ok(!tables.NotificationRunQueue || tables.NotificationRunQueue.length <= 1);
+  setLocked(false);
   context.DOCDUE_NOTIFICATION_RUN_MAX_MS_ = 0;
-  assert.equal(run('2027-05-29T02:00:00Z').outcomes.deferred, 1);
+  assert.equal(run('2027-05-29T02:00:00Z').outcomes.deferred, 2);
+  assert.deepEqual(tables.NotificationRunQueue.slice(1).map(row => row[5]), ['pending', 'pending']);
   context.DOCDUE_NOTIFICATION_RUN_MAX_MS_ = 300000;
   const extra = save(context, 705, draft({ documentNumber: 'NEW', notify: true, recipientIds: ['person-2'] }));
   assert.equal(extra.ok, true);
-  assert.equal(run('2027-05-29T02:05:00Z').outcomes.accepted, 1);
-  assert.deepEqual(mailCalls.map(call => call.to), [secondTarget, firstTarget]);
+  assert.equal(run('2027-05-29T02:05:00Z').outcomes.accepted, 2);
+  assert.deepEqual(mailCalls.map(call => call.to), [firstTarget, secondTarget]);
   assert.equal(tables.NotificationRunQueue.every((row, index) => !index || row[1] === doc.id), true);
 });
 
@@ -2257,7 +2439,7 @@ test('reminder processing reuses document conflict reads only inside each lock',
     };
     run();
     assert.equal(mailCalls.length, count);
-    assert.equal(reads.AuditLog, 1 + count);
+    assert.ok(reads.AuditLog <= 2, `Expected batched AuditLog reads, got ${reads.AuditLog}`);
     if (count === 1) assert.ok(Object.values(reads).reduce((a, b) => a + b, 0) < 9);
   }
 });
@@ -2533,12 +2715,20 @@ test('attachment upload/download releases ScriptLock during HTTP fetch, renewal 
       } }) }),
     }),
     appendRow: row => entries.push(row),
+    deleteRow: row => { entries.splice(row - 1, 1); },
   };
+  const serviceNonces = new Map();
   const service = {
     PropertiesService: { getScriptProperties: () => ({ getProperty: name => ({
       DOCDUE_ATTACHMENT_SERVICE_SECRET: secret, SPREADSHEET_ID: 'book', DOCDUE_ATTACHMENT_FOLDER_ID: 'folder', DOCDUE_ATTACHMENT_LEDGER_ID: 'ledger',
     })[name] }) },
     Session: { getEffectiveUser: () => ({ getEmail: () => 'owner@example.com' }) },
+    CacheService: { getScriptCache: () => ({
+      get: key => serviceNonces.has(key) ? serviceNonces.get(key) : null,
+      put: (key, value) => { serviceNonces.set(key, String(value)); },
+      remove: key => { serviceNonces.delete(key); },
+      removeAll: keys => keys.forEach(key => serviceNonces.delete(key)),
+    }) },
     Utilities: utilities,
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     SpreadsheetApp: { flush() {}, openById: id => id === 'ledger' ? { getSheetByName: () => ledgerSheet } : context.SpreadsheetApp.openById() },
@@ -2551,6 +2741,12 @@ test('attachment upload/download releases ScriptLock during HTTP fetch, renewal 
       },
       generateIds: () => ({ ids: [`file-${++nextFile}`] }),
       create: (file, bytes) => { files.set(file.id, { ...file, size: String(bytes.length), ownedByMe: true, shared: false, bytes }); },
+      update: (metadata, id) => {
+        const file = files.get(id);
+        if (!file) throw Error('missing');
+        Object.assign(file, metadata);
+        return { id, ...metadata };
+      },
     } },
     ScriptApp: { getOAuthToken: () => 'fixture-oauth-token' },
     UrlFetchApp: { fetch: (url, _options) => {
@@ -2624,9 +2820,197 @@ test('attachment upload/download releases ScriptLock during HTTP fetch, renewal 
   assert.equal(conflicted.ok, false);
   assert.equal(conflicted.error.code, 'CONFLICT');
 
+  // Phase 2 failure rolls back the already-uploaded file and its ledger row.
+  const rolledBack = Array.from(files.values()).find(file => file.name === 'round3.pdf');
+  assert.ok(rolledBack);
+  assert.equal(rolledBack.trashed, true);
+  assert.equal(entries.some(entry => entry[3] === rolledBack.id), false);
+
   // ScriptLock was NEVER held during any of the HTTP attachment fetches.
   assert.ok(fetchLockStates.length >= 4);
   assert.ok(fetchLockStates.every(held => held === false), `Expected lock released during HTTP fetches, got ${JSON.stringify(fetchLockStates)}`);
+});
+
+test('attachment rollback only trashes files before the durable journal, never after a document commit', async () => {
+  const serviceSource = await fs.readFile(new URL('../apps-script/attachment-service/Code.gs', import.meta.url), 'utf8');
+  const secret = 'cd'.repeat(32);
+  const { context } = environment({
+    properties: {
+      DOCDUE_ATTACHMENT_SERVICE_URL: 'https://script.google.com/macros/s/fixture/exec',
+      DOCDUE_ATTACHMENT_SERVICE_SECRET: secret,
+    },
+  });
+  const utilities = {
+    ...context.Utilities,
+    computeHmacSha256Signature: (value, key) => createHmac('sha256', key).update(value).digest(),
+    base64EncodeWebSafe: bytes => Buffer.from(bytes).toString('base64url'),
+    base64Encode: bytes => Buffer.from(bytes).toString('base64'),
+    base64Decode: value => Buffer.from(value, 'base64'),
+    newBlob: bytes => bytes,
+  };
+  context.Utilities = utilities;
+  const entries = [['requestId', 'actor', 'fingerprint', 'fileId', 'createdAt']];
+  const files = new Map();
+  let nextFile = 0;
+  const ledgerSheet = {
+    getLastRow: () => entries.length,
+    getRange: (row, _column, _height, width) => ({
+      getValues: () => [entries[row - 1].slice(0, width)],
+      createTextFinder: id => ({ matchEntireCell: () => ({ findNext: () => {
+        const index = entries.findIndex(entry => entry[0] === id);
+        return index === -1 ? null : { getRow: () => index + 1 };
+      } }) }),
+    }),
+    appendRow: row => entries.push(row),
+    deleteRow: row => { entries.splice(row - 1, 1); },
+  };
+  const nonces = new Map();
+  const service = {
+    PropertiesService: { getScriptProperties: () => ({ getProperty: name => ({
+      DOCDUE_ATTACHMENT_SERVICE_SECRET: secret, SPREADSHEET_ID: 'book', DOCDUE_ATTACHMENT_FOLDER_ID: 'folder', DOCDUE_ATTACHMENT_LEDGER_ID: 'ledger',
+    })[name] }) },
+    Session: { getEffectiveUser: () => ({ getEmail: () => 'owner@example.com' }) },
+    CacheService: { getScriptCache: () => ({
+      get: key => nonces.has(key) ? nonces.get(key) : null,
+      put: (key, value) => { nonces.set(key, String(value)); },
+      remove: key => { nonces.delete(key); },
+      removeAll: keys => keys.forEach(key => nonces.delete(key)),
+    }) },
+    Utilities: utilities,
+    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
+    SpreadsheetApp: { flush() {}, openById: id => id === 'ledger' ? { getSheetByName: () => ledgerSheet } : context.SpreadsheetApp.openById() },
+    Drive: { Files: {
+      get: id => {
+        if (id === 'folder') return { mimeType: 'application/vnd.google-apps.folder', ownedByMe: true, shared: false };
+        if (id === 'ledger') return { mimeType: 'application/vnd.google-apps.spreadsheet', ownedByMe: true, shared: false };
+        if (!files.has(id)) throw Error('missing');
+        return files.get(id);
+      },
+      generateIds: () => ({ ids: [`file-${++nextFile}`] }),
+      create: (file, bytes) => { files.set(file.id, { ...file, size: String(bytes.length), ownedByMe: true, shared: false, bytes }); },
+      update: (metadata, id) => {
+        const file = files.get(id);
+        if (!file) throw Error('missing');
+        Object.assign(file, metadata);
+        return { id, ...metadata };
+      },
+    } },
+    ScriptApp: { getOAuthToken: () => 'fixture-oauth-token' },
+    UrlFetchApp: { fetch: url => {
+      const id = decodeURIComponent(url.split('/files/')[1].split('?')[0]);
+      return { getResponseCode: () => 200, getContent: () => files.get(id).bytes };
+    } },
+    ContentService: { MimeType: { JSON: 'json' }, createTextOutput: text => ({ setMimeType: () => ({ getContentText: () => text }) }) },
+    Date, Math, JSON, Number, String, Error,
+  };
+  vm.runInNewContext(serviceSource, service);
+  let onFetch = null;
+  context.UrlFetchApp = {
+    fetch: (_url, init) => {
+      const response = service.doPost({ postData: { contents: init.payload } });
+      if (onFetch) { const callback = onFetch; onFetch = null; callback(); }
+      return response;
+    },
+  };
+  const storedFiles = () => Array.from(files.values()).filter(file => file.name);
+  const ledgerFileIds = () => entries.slice(1).map(entry => entry[3]);
+  const pdf = Buffer.from('%PDF-1.4\nfixture').toString('base64');
+
+  const created = save(context, 1201, draft());
+  assert.equal(created.ok, true, JSON.stringify(created));
+  const doc = created.data.records[0];
+
+  // Failure before the pending audit is durable (CONFLICT) trashes the file and deletes its ledger row.
+  onFetch = () => {
+    assert.equal(save(context, 1202, { ...doc, name: 'Concurrent edit' }).ok, true);
+  };
+  const conflicted = context.saveDocument({
+    requestId: requestId(1203),
+    record: { ...doc, name: 'Stale upload' },
+    attachment: { action: 'replace', name: 'conflict.pdf', base64: pdf },
+  });
+  assert.equal(conflicted.ok, false);
+  assert.equal(conflicted.error.code, 'CONFLICT');
+  const conflictFile = storedFiles().find(file => file.name === 'conflict.pdf');
+  assert.ok(conflictFile);
+  assert.equal(conflictFile.trashed, true);
+  assert.equal(ledgerFileIds().includes(conflictFile.id), false);
+
+  // Failure before the pending audit is durable (duplicate documentNumber) also rolls back.
+  onFetch = () => {
+    assert.equal(save(context, 1204, draft({ documentNumber: 'DOC-DUP', name: 'Number owner' })).ok, true);
+  };
+  const duplicate = context.saveDocument({
+    requestId: requestId(1205),
+    record: draft({ documentNumber: 'DOC-DUP', name: 'Duplicate upload' }),
+    attachment: { action: 'replace', name: 'duplicate.pdf', base64: pdf },
+  });
+  assert.equal(duplicate.ok, false);
+  assert.equal(duplicate.error.code, 'DUPLICATE_DOCUMENT_NUMBER');
+  const duplicateFile = storedFiles().find(file => file.name === 'duplicate.pdf');
+  assert.ok(duplicateFile);
+  assert.equal(duplicateFile.trashed, true);
+  assert.equal(ledgerFileIds().includes(duplicateFile.id), false);
+
+  // Failure after the durable journal (bootstrap_ returns ok:false) keeps the committed file and row.
+  const realBootstrap = context.bootstrap_;
+  context.bootstrap_ = () => ({ ok: false, error: { code: 'READ_FAILED', message: 'read failed after commit' } });
+  const committedRequest = {
+    requestId: requestId(1206),
+    record: draft({ documentNumber: 'DOC-OK', name: 'Committed during read failure' }),
+    attachment: { action: 'replace', name: 'committed.pdf', base64: pdf },
+  };
+  const readFailed = context.saveDocument(committedRequest);
+  assert.equal(readFailed.ok, false);
+  assert.equal(readFailed.error.code, 'READ_FAILED');
+  const committedFile = storedFiles().find(file => file.name === 'committed.pdf');
+  assert.ok(committedFile);
+  assert.notEqual(committedFile.trashed, true);
+  assert.ok(ledgerFileIds().includes(committedFile.id));
+  context.bootstrap_ = realBootstrap;
+  assert.ok(context.getBootstrap().data.records.some(record => record.name === 'Committed during read failure'));
+  assert.equal(context.saveDocument(committedRequest).ok, true);
+  assert.notEqual(committedFile.trashed, true);
+  assert.ok(ledgerFileIds().includes(committedFile.id));
+
+  // Failure after the durable journal (bootstrap_ throws) also keeps the committed file and row.
+  context.bootstrap_ = () => { throw new Error('bootstrap crashed after commit'); };
+  const thrownRequest = {
+    requestId: requestId(1207),
+    record: draft({ documentNumber: 'DOC-THROW', name: 'Committed during crash' }),
+    attachment: { action: 'replace', name: 'committed-throw.pdf', base64: pdf },
+  };
+  const crashed = context.saveDocument(thrownRequest);
+  assert.equal(crashed.ok, false);
+  assert.equal(crashed.error.code, 'WRITE_FAILED');
+  const throwFile = storedFiles().find(file => file.name === 'committed-throw.pdf');
+  assert.ok(throwFile);
+  assert.notEqual(throwFile.trashed, true);
+  assert.ok(ledgerFileIds().includes(throwFile.id));
+  context.bootstrap_ = realBootstrap;
+  const throwRecord = context.getBootstrap().data.records.find(record => record.name === 'Committed during crash');
+  assert.ok(throwRecord);
+
+  // A renewal failure after its durable journal must keep the new round's attachment too.
+  context.bootstrap_ = () => { throw new Error('renew bootstrap crashed after commit'); };
+  const renewRequest = {
+    requestId: requestId(1208),
+    id: throwRecord.id,
+    revision: throwRecord.revision,
+    record: draft({ endDate: '2028-06-05', name: 'Renewed during crash', documentNumber: 'DOC-THROW' }),
+    attachment: { action: 'replace', name: 'renewed-throw.pdf', base64: pdf },
+  };
+  const renewCrashed = context.renewDocument(renewRequest);
+  assert.equal(renewCrashed.ok, false);
+  assert.equal(renewCrashed.error.code, 'WRITE_FAILED');
+  const renewFile = storedFiles().find(file => file.name === 'renewed-throw.pdf');
+  assert.ok(renewFile);
+  assert.notEqual(renewFile.trashed, true);
+  assert.ok(ledgerFileIds().includes(renewFile.id));
+  context.bootstrap_ = realBootstrap;
+  const renewed = context.getBootstrap().data.records.find(record => record.name === 'Renewed during crash');
+  assert.ok(renewed);
+  assert.equal(renewed.attachment.name, 'renewed-throw.pdf');
 });
 
 test('bootstrap reports privacy-safe notificationHealth counts and degrades gracefully on broken NotificationJobs', () => {
@@ -2682,6 +3066,14 @@ test('bootstrap reports privacy-safe notificationHealth counts and degrades grac
   const degraded = broken.context.getBootstrap();
   assert.equal(degraded.ok, true, JSON.stringify(degraded));
   assert.equal(degraded.data.notificationHealth.available, false);
+});
+
+test('bootstrap notification health still works when CacheService is unavailable', () => {
+  const { context } = environment();
+  delete context.CacheService;
+  const result = context.getBootstrap();
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.data.notificationHealth.available, true);
 });
 
 test('in-lock table cache and schema-ready flag cut redundant Sheets reads while preserving between-call freshness and readback safety', () => {
@@ -2883,6 +3275,27 @@ test('compactSheetRows_ clears all data rows in one write and is a no-op on an e
   empty.context.compactSheetRows_(emptyBook, emptySheet, 'AuditLog', []);
   assert.equal(empty.writes.length, emptyBefore);
   assert.equal(emptySheet.getLastRow(), 1);
+});
+
+test('sheetValue_ escapes leading whitespace and formula prefixes like attachment ledger text', () => {
+  const { context } = environment();
+  for (const value of [' =1+1', '\t=1', '\r=1', '-1', '+1', '@name', "'quoted"]) {
+    assert.equal(context.sheetValue_(value, false), "'" + value);
+  }
+  assert.equal(context.sheetValue_(1234, false), 1234);
+});
+
+test('archiveOldLogs_ defers before compacting when the execution budget is exhausted', () => {
+  const oldIso = new Date(Date.now() - 400 * 24 * 60 * 60 * 1000).toISOString();
+  const { context, tables } = environment({
+    alter: t => { t.AuditLog.push(['audit-budget', 'doc-1', 'create', '', '{}', 'owner@example.com', oldIso]); },
+  });
+  attachArchiveMock(context);
+  const result = context.archiveOldLogs_({ deadline: Date.now() - 1 });
+  assert.equal(result.ok, true);
+  assert.equal(result.deferred, true);
+  assert.equal(result.status, 'deferred');
+  assert.equal(tables.AuditLog.length, 2);
 });
 
 test('archiveOldLogs_ is lazy when no rows qualify and supports dryRun', () => {

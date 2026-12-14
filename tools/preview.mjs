@@ -40,6 +40,19 @@ export function isAllowedHost(hostHeader, port) {
   return hostHeader === `127.0.0.1:${port}`;
 }
 
+export function parseRequestUrl(requestUrl, origin = 'http://127.0.0.1') {
+  try {
+    return new URL(requestUrl, origin);
+  } catch (_) {
+    return null;
+  }
+}
+
+export function injectBeforeModule(html, insertion, marker = '<script type="module">') {
+  if (!html.includes(marker)) return null;
+  return html.replace(marker, () => insertion + marker);
+}
+
 export function createPreviewServer({ port = Number(process.env.DOCDUE_PREVIEW_PORT || 5173), rootDir = root } = {}) {
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('DOCDUE_PREVIEW_PORT must be between 1024 and 65535');
   const origin = `http://127.0.0.1:${port}`;
@@ -50,7 +63,13 @@ export function createPreviewServer({ port = Number(process.env.DOCDUE_PREVIEW_P
       response.end('Forbidden host');
       return;
     }
-    const { pathname, searchParams } = new URL(request.url, origin);
+    const requestUrl = parseRequestUrl(request.url, origin);
+    if (!requestUrl) {
+      response.writeHead(400, baseHeaders);
+      response.end('Bad request');
+      return;
+    }
+    const { pathname, searchParams } = requestUrl;
     if (request.method === 'GET' && Object.hasOwn(installFiles, pathname)) {
       try {
         const { session } = JSON.parse(await readFile(resolve(rootDir, 'apps-script', 'build-result.json'), 'utf8'));
@@ -197,10 +216,10 @@ export function createPreviewServer({ port = Number(process.env.DOCDUE_PREVIEW_P
         }
         globalThis.google={script:{run:makeRunner()}};
       })();</script>`;
-        const marker = '<script type="module">';
-        if (!html.includes(marker)) throw new Error('Missing frontend module');
+        const output = injectBeforeModule(html, mockScript);
+        if (output === null) throw new Error('Missing frontend module');
         response.writeHead(200, { ...baseHeaders, 'Content-Type': 'text/html; charset=utf-8' });
-        response.end(html.replace(marker, mockScript + marker));
+        response.end(output);
       } catch (_) {
         response.writeHead(404, baseHeaders);
         response.end('Build Index.html first');

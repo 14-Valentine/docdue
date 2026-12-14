@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadBootstrap, saveDocument, closeDocument, renewDocument, getDocumentHistory, listArchivedDocuments, saveRecipient, sendEmailTest, openDocumentAttachment, encodeAttachment } from '../src/api.js';
+import { loadBootstrap, saveDocument, closeDocument, renewDocument, getDocumentHistory, listArchivedDocuments, saveRecipient, sendEmailTest, openDocumentAttachment, encodeAttachment, isAllowedAttachment, safeAppUrl, sanitizeAttachmentName } from '../src/api.js';
 
 function bridge(response, fail = false) {
   const state = { success: null, failure: null };
@@ -235,6 +235,56 @@ test('renewDocument forwards attachment replace payload and listArchivedDocument
   await assert.rejects(listArchivedDocuments({ search: '', offset: 0 }, { run: badTotal.run }), /โหลดรายการที่ปิดแล้วไม่สำเร็จ/);
   const badClosedAt = writeBridge('listArchivedDocuments', { ok: true, data: { records: [{ id: 'doc', name: 'A', detail: 'B', branch: 'ชลบุรี', endDate: '2026-11-20', closedAt: 123 }], nextOffset: null } });
   await assert.rejects(listArchivedDocuments({ search: '', offset: 0 }, { run: badClosedAt.run }), /โหลดรายการที่ปิดแล้วไม่สำเร็จ/);
+});
+
+test('attachment names are sanitized and only PDF/DOCX MIME types are accepted', () => {
+  assert.equal(sanitizeAttachmentName('..\\folder/contract\u0000\u001f.pdf'), '..foldercontract.pdf');
+  assert.equal(sanitizeAttachmentName(null), '');
+  assert.equal(isAllowedAttachment('contract.pdf', 'application/pdf'), true);
+  assert.equal(isAllowedAttachment('contract.PDF', ''), true);
+  assert.equal(isAllowedAttachment('contract.pdf', undefined), true);
+  assert.equal(isAllowedAttachment('contract.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'), true);
+  assert.equal(isAllowedAttachment('contract.pdf', 'text/plain'), false);
+  assert.equal(isAllowedAttachment('contract.exe', 'application/pdf'), false);
+  assert.equal(isAllowedAttachment('contract.pdf', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'), false);
+  assert.equal(isAllowedAttachment('', 'application/pdf'), false);
+  assert.equal(isAllowedAttachment('x'.repeat(197) + '.pdf', 'application/pdf'), false);
+});
+
+test('encodeAttachment sanitizes filenames, allows an omitted browser MIME, and rejects disallowed types before reading', async () => {
+  const originalReader = globalThis.FileReader;
+  let reads = 0;
+  globalThis.FileReader = class {
+    readAsDataURL(file) {
+      reads += 1;
+      this.result = `data:${file.type || 'application/pdf'};base64,${Buffer.from(file.content).toString('base64')}`;
+      queueMicrotask(() => this.onload());
+    }
+  };
+  try {
+    const encoded = await encodeAttachment({ action: 'replace', file: { name: '..\\folder/contract\u0000.pdf', type: 'application/pdf', content: '%PDF-1.4' } });
+    assert.equal(encoded.name, '..foldercontract.pdf');
+    assert.equal(encoded.base64, Buffer.from('%PDF-1.4').toString('base64'));
+    const omitted = await encodeAttachment({ action: 'replace', file: { name: 'contract.docx', type: '', content: 'PK' } });
+    assert.equal(omitted.name, 'contract.docx');
+    reads = 0;
+    await assert.rejects(encodeAttachment({ action: 'replace', file: { name: 'contract.pdf', type: 'text/html', content: 'x' } }), error => error.code === 'ATTACHMENT_INVALID');
+    await assert.rejects(encodeAttachment({ action: 'replace', file: { name: 'contract.exe', type: 'application/pdf', content: 'x' } }), /PDF หรือ DOCX/);
+    assert.equal(reads, 0);
+    const cached = await encodeAttachment({ action: 'replace', name: 'folder/cached.pdf', base64: 'JVBERi0xLjQ=' });
+    assert.deepEqual(cached, { action: 'replace', name: 'foldercached.pdf', base64: 'JVBERi0xLjQ=' });
+    await assert.rejects(encodeAttachment({ action: 'replace', name: 'cached.txt', base64: 'JVBERi0xLjQ=' }), error => error.code === 'ATTACHMENT_INVALID');
+  } finally {
+    globalThis.FileReader = originalReader;
+  }
+});
+
+test('DOCDUE_APP_URL is accepted only as an https URL', () => {
+  assert.equal(safeAppUrl('https://example.com/app?x=1'), 'https://example.com/app?x=1');
+  assert.equal(safeAppUrl('https://example.com'), 'https://example.com/');
+  for (const value of ['http://example.com', 'javascript:alert(1)', '//example.com', 'not a url', '', null, undefined, 42]) {
+    assert.equal(safeAppUrl(value), '');
+  }
 });
 
 test('pending Recipients capacity error is marked uncertain, encodeAttachment reuses base64, and history ACCESS_DENIED uses read wording', async () => {

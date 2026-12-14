@@ -3,6 +3,44 @@ import { DEMO_RECORDS } from './model.js';
 // This adapter deliberately never falls back to demo data after a live failure.
 export const IS_LIVE = globalThis.DOCDUE_MODE === 'live';
 
+export const ATTACHMENT_TYPES = Object.freeze({
+  pdf: 'application/pdf',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+});
+
+const ATTACHMENT_TYPE_SET = new Set(Object.values(ATTACHMENT_TYPES));
+
+export function sanitizeAttachmentName(name) {
+  return typeof name === 'string' ? name.replace(/[\\/\u0000-\u001f\u007f]/g, '') : '';
+}
+
+export function isAllowedAttachment(name, mimeType) {
+  const safeName = sanitizeAttachmentName(name);
+  if (!safeName || safeName.length > 200) return false;
+  const pdf = /\.pdf$/i.test(safeName);
+  const docx = /\.docx$/i.test(safeName);
+  if (!pdf && !docx) return false;
+  if (mimeType === '' || mimeType === undefined || mimeType === null) return true;
+  if (!ATTACHMENT_TYPE_SET.has(mimeType)) return false;
+  return mimeType === ATTACHMENT_TYPES.pdf ? pdf : docx;
+}
+
+function attachmentError() {
+  const error = new Error(WRITE_ERRORS.ATTACHMENT_INVALID);
+  error.code = 'ATTACHMENT_INVALID';
+  return error;
+}
+
+export function safeAppUrl(value) {
+  if (typeof value !== 'string' || !value) return '';
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' ? url.href : '';
+  } catch (_) {
+    return '';
+  }
+}
+
 const WRITE_ERRORS = {
   DATA_LIMIT: 'พื้นที่บันทึกข้อมูลเต็ม กรุณาติดต่อผู้ดูแล',
   CONFLICT: 'ข้อมูลรายการเปลี่ยนไปแล้ว กรุณาโหลดข้อมูลล่าสุดก่อนแก้ไข',
@@ -92,9 +130,13 @@ export async function encodeAttachment(attachment) {
   if (attachment.action === 'remove') return { action: 'remove' };
   if (attachment.action === 'replace') {
     if (typeof attachment.base64 === 'string' && typeof attachment.name === 'string') {
-      return { action: 'replace', name: attachment.name, base64: attachment.base64 };
+      const name = isAllowedAttachment(attachment.name, '') ? sanitizeAttachmentName(attachment.name) : '';
+      if (!name) throw attachmentError();
+      return { action: 'replace', name, base64: attachment.base64 };
     }
     const file = attachment.file;
+    const name = isAllowedAttachment(file?.name, file?.type) ? sanitizeAttachmentName(file.name) : '';
+    if (!name) throw attachmentError();
     const base64 = await new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => {
@@ -106,7 +148,7 @@ export async function encodeAttachment(attachment) {
       reader.onerror = reader.onabort = () => reject(new Error('อ่านไฟล์จากเครื่องไม่สำเร็จ กรุณาเลือกไฟล์อีกครั้ง'));
       reader.readAsDataURL(file);
     });
-    return { action: 'replace', name: file.name, base64 };
+    return { action: 'replace', name, base64 };
   }
   return undefined;
 }
