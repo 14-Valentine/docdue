@@ -48,6 +48,11 @@ function DocumentTitle({ record }) {
 
 const THAI_NUMBER_FORMAT = new Intl.NumberFormat('th-TH');
 const EMPTY_BRANCHES = [];
+const EMPTY_RECORDS = [];
+const EMPTY_BRANCH_COUNTS = [];
+const EMPTY_COUNTS = { total: 0, normal: 0, soon: 0, expired: 0, undated: 0 };
+const EMPTY_RISKS = { notifyOff: 0, recipientIssue: 0, total: 0 };
+const EMPTY_BUDGETS = { totalBudgetSatang: 0n, budgetedCount: 0, urgentBudgetSatang: 0n, urgentBudgetedCount: 0, totalRecords: 0 };
 
 function useMediaQuery(query) {
   const [matches, setMatches] = useState(() => typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(query).matches : false);
@@ -1084,14 +1089,14 @@ function App() {
     const visibleRecords = filterRecords(records, { branch, year, documentType, status, risk, expiryMonth, readyRecipientIds, search: deferredSearch, from, to, dateField, sort, today, index: recordIndex });
     return { counts: summarize(scopedRecords, today, recordIndex), chipCounts: summarize(chipBaseRecords, today, recordIndex), visibleRecords };
   }, [page, showArchived, records, branch, year, documentType, status, risk, expiryMonth, readyRecipientIds, deferredSearch, from, to, dateField, sort, today, recordIndex]);
-  const counts = dashboardView?.counts;
-  const risks = dashboardView?.risks;
-  const budgets = dashboardView?.budgets;
-  const timelineBuckets = dashboardView?.timelineBuckets;
-  const urgent = dashboardView?.urgent;
-  const branchCounts = dashboardView?.branchCounts;
-  const chipCounts = recordsView?.chipCounts;
-  const visibleRecords = recordsView?.visibleRecords;
+  const counts = dashboardView?.counts ?? recordsView?.counts ?? EMPTY_COUNTS;
+  const risks = dashboardView?.risks ?? EMPTY_RISKS;
+  const budgets = dashboardView?.budgets ?? EMPTY_BUDGETS;
+  const timelineBuckets = dashboardView?.timelineBuckets ?? EMPTY_RECORDS;
+  const urgent = dashboardView?.urgent ?? EMPTY_RECORDS;
+  const branchCounts = dashboardView?.branchCounts ?? EMPTY_BRANCH_COUNTS;
+  const chipCounts = recordsView?.chipCounts ?? EMPTY_COUNTS;
+  const visibleRecords = recordsView?.visibleRecords ?? EMPTY_RECORDS;
   const hasDashboardFilters = Boolean(branch || year || documentType);
   const hasFilters = Boolean(branch || year || documentType || status || risk || expiryMonth || search || from || to);
   const cards = counts ? [
@@ -1101,7 +1106,7 @@ function App() {
     { key: 'expired', title: 'หมดอายุแล้ว', icon: TriangleAlert, tone: 'red', filter: 'expired' },
     ...(counts.undated > 0 ? [{ key: 'undated', title: 'ไม่มีวันหมดอายุ', icon: FileText, tone: 'slate', filter: 'undated' }] : []),
   ] : [];
-  const visibleRecordTotal = visibleRecords?.length || 0;
+  const visibleRecordTotal = visibleRecords.length;
   const recordPageCount = Math.max(1, Math.ceil(visibleRecordTotal / RECORDS_PAGE_SIZE));
   const currentRecordsPage = resolveRecordsPage(recordsPage, recordsFilterKey, recordPageCount);
   const pagedRecords = useMemo(() => paginateRecords(visibleRecords, currentRecordsPage).records, [visibleRecords, currentRecordsPage]);
@@ -1351,4 +1356,4 @@ const rootElement = typeof document !== 'undefined' ? document.getElementById('r
 if (rootElement) createRoot(rootElement).render(<React.StrictMode><ErrorBoundary>{reportAttachment
   ? <main className="connection-page"><h1>ไฟล์เอกสาร DocDue</h1><div className="attachment-actions" style={{ justifyContent: 'center', marginTop: 16 }}><AttachmentButton record={reportAttachment} standalone />{reportAppUrl && <a className="button primary small" href={reportAppUrl} target="_top">เปิดหน้าหลัก DocDue</a>}</div></main>
   : <App />}</ErrorBoundary></React.StrictMode>);
-export { DataContext, Records, AttachmentDialog, validateAttachmentFile, attachmentViewerState };
+export { App, DataContext, Records, AttachmentDialog, validateAttachmentFile, attachmentViewerState };
