@@ -27,6 +27,7 @@ function RecipientForm({ recipient, saving, busy = false, onSavingChange, onUnce
   const [error, setError] = useState('');
   const [uncertain, setUncertain] = useState(false);
   const requestRef = useRef(null);
+  const submitPending = useRef(false);
   const locked = saving || busy;
 
   useEffect(() => {
@@ -42,7 +43,7 @@ function RecipientForm({ recipient, saving, busy = false, onSavingChange, onUnce
 
   async function submit(event) {
     event.preventDefault();
-    if (locked) return;
+    if (locked || submitPending.current) return;
     const trimmedName = name.trim();
     if (!trimmedName) {
       setError('กรุณากรอกชื่อผู้รับ');
@@ -55,6 +56,7 @@ function RecipientForm({ recipient, saving, busy = false, onSavingChange, onUnce
       name: trimmedName, active, emailAction: action,
       ...(action === 'set' ? { email: email.trim() } : {}),
     };
+    submitPending.current = true;
     onSavingChange(true);
     setError('');
     try {
@@ -66,6 +68,7 @@ function RecipientForm({ recipient, saving, busy = false, onSavingChange, onUnce
       setUncertain(Boolean(cause.uncertain));
       if (!cause.uncertain) requestRef.current = null;
     } finally {
+      submitPending.current = false;
       onSavingChange(false);
     }
   }
@@ -92,6 +95,7 @@ export default function RecipientsDialog({ open = false, recipients = [], isOwne
   const [testNotice, setTestNotice] = useState(null);
   const [uncertainRequests, setUncertainRequests] = useState({});
   const testRequest = useRef(null);
+  const sendPending = useRef(false);
   const acknowledgedUncertain = useRef({});
   const [queuedRequests, setQueuedRequests] = useState({});
   const busy = saving || sending;
@@ -114,11 +118,12 @@ export default function RecipientsDialog({ open = false, recipients = [], isOwne
   }
 
   async function sendTest(target = confirmTarget, statusOnly = false) {
-    if (!target || busy) return;
+    if (!target || busy || sendPending.current) return;
     if (!statusOnly && (!testRequest.current || testRequest.current.recipientId !== target.id)) {
       const acknowledgement = acknowledgedUncertain.current[target.id] || '';
       testRequest.current = { requestId: crypto.randomUUID(), recipientId: target.id, recipientVersion: target.version, ...(acknowledgement ? { acknowledgeUncertainRequestId: acknowledgement } : {}) };
     }
+    sendPending.current = true;
     setSending(true);
     setTestNotice(null);
     const request = statusOnly ? queuedRequests[target.id] : testRequest.current;
@@ -139,9 +144,11 @@ export default function RecipientsDialog({ open = false, recipients = [], isOwne
         delete acknowledgedUncertain.current[target.id];
       } else {
         testRequest.current = null;
-        delete acknowledgedUncertain.current[target.id];
+        const keepAckOnPreSendRejection = ['BUSY', 'MAIL_QUOTA_EXCEEDED', 'DATA_LIMIT', 'MAIL_TEST_QUEUE_UNAVAILABLE', 'MAIL_CONFIG_REQUIRED'].includes(cause.code);
+        if (!keepAckOnPreSendRejection) delete acknowledgedUncertain.current[target.id];
       }
     } finally {
+      sendPending.current = false;
       setSending(false);
       setConfirmTarget(null);
     }

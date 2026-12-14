@@ -11,7 +11,6 @@ var DOCDUE_ARCHIVE_BOOK_PREFIX_ = 'DOCDUE_ARCHIVE_BOOK_';
 var DOCDUE_ARCHIVE_LAST_CHECK_ = 'DOCDUE_ARCHIVE_LAST_CHECK';
 var DOCDUE_ARCHIVE_LAST_RESULT_ = 'DOCDUE_ARCHIVE_LAST_RESULT';
 var DOCDUE_STORAGE_COUNTS_KEY_ = 'DOCDUE_STORAGE_COUNTS_V1';
-var DOCDUE_ARCHIVE_TABLES_ = ['NotificationJobs', 'NotificationAttempts', 'AuditLog'];
 var DOCDUE_BUDGET_MAX_ = 999999999999.99;
 var DOCDUE_TYPED_COLUMNS_ = {
   Documents: { notify: true, revision: true, scheduleRevision: true, budget: true },
@@ -33,6 +32,7 @@ var DOCDUE_NOTIFICATION_INTERVAL_ = 5;
 var DOCDUE_NOTIFICATION_CONTINUE_ALL_DAY_ = true;
 var DOCDUE_NOTIFICATION_FINISHED_ = 'DOCDUE_NOTIFICATION_RUN_FINISHED';
 var DOCDUE_NOTIFICATION_STARTED_ = 'DOCDUE_NOTIFICATION_RUN_STARTED';
+var DOCDUE_NOTIFICATION_LAST_STATUS_ = 'DOCDUE_NOTIFICATION_LAST_STATUS';
 var DOCDUE_NOTIFICATION_READY_ = 'DOCDUE_NOTIFICATION_RUN_READY';
 var DOCDUE_NOTIFICATION_QUEUE_ = 'NotificationRunQueue';
 var DOCDUE_NOTIFICATION_QUEUE_COLUMNS_ = ['day', 'documentId', 'recipientId', 'scheduleRevision', 'milestoneDays', 'state'];
@@ -166,7 +166,7 @@ function bootstrap_(auth, book, options) {
         fail_('DATA_INVALID', 'พบวันหรือการตั้งค่าแจ้งเตือนที่ไม่ถูกต้องในฐานข้อมูล');
       }
       if (!Number.isSafeInteger(row.revision) || row.revision < 1) fail_('DATA_INVALID', 'พบ revision ที่ไม่ถูกต้อง');
-      return Object.assign({ id: row.id, revision: row.revision, companyName: optionalText_(row.companyName, 200), documentNumber: optionalText_(row.documentNumber, 150), name: text_(row.name), detail: text_(row.detail), branch: branch.name, branchId: branch.id, notify: notify, reminderDays: reminderDays, recipientIds: recipientIds, attachment: publicAttachment_(row) }, documentReportFields_(row), dates);
+      return Object.assign({ id: row.id, revision: row.revision, companyName: optionalText_(row.companyName, 200), documentNumber: optionalText_(row.documentNumber, 150), name: text_(row.name), detail: text_(row.detail, true), branch: branch.name, branchId: branch.id, notify: notify, reminderDays: reminderDays, recipientIds: recipientIds, attachment: publicAttachment_(row) }, documentReportFields_(row), dates);
     }).filter(function (row) { return row !== null; });
     uniqueIds_(records);
     var serverNow = new Date();
@@ -182,7 +182,12 @@ function bootstrap_(auth, book, options) {
 function notificationHealth_(auth, book, today) {
   var started = auth.properties.getProperty(DOCDUE_NOTIFICATION_STARTED_);
   var finished = auth.properties.getProperty(DOCDUE_NOTIFICATION_FINISHED_);
-  var runState = finished === today ? 'finished' : started === today ? 'in_progress' : 'waiting';
+  var lastStatus = auth.properties.getProperty(DOCDUE_NOTIFICATION_LAST_STATUS_);
+  var runState = finished === today
+    ? 'finished'
+    : started === today
+      ? (lastStatus === today + ':failed' ? 'failed' : lastStatus === today + ':partial_failure' ? 'partial_failure' : 'in_progress')
+      : 'waiting';
   var health = {
     available: true,
     today: today,
@@ -231,6 +236,7 @@ function archiveSummaryFromProperties_(properties) {
     lastCheckedDay: /^\d{4}-\d{2}-\d{2}$/.test(checkedDay) ? checkedDay : '',
     lastRunAt: typeof parsed.at === 'string' ? parsed.at : '',
     lastArchivedTotal: Number.isSafeInteger(parsed.archivedTotal) && parsed.archivedTotal >= 0 ? parsed.archivedTotal : 0,
+    lastPrunedParts: Number.isSafeInteger(parsed.prunedParts) && parsed.prunedParts >= 0 ? parsed.prunedParts : 0,
     lastArchiveName: typeof parsed.archiveBookName === 'string' ? parsed.archiveBookName : '',
     lastStatus: status,
     lastErrorCode: typeof parsed.errorCode === 'string' ? parsed.errorCode : '',
@@ -280,15 +286,17 @@ function storageHealth_(auth, book, fullScan) {
     var auxUpdated = false;
     liveTables.concat(auxTables).forEach(function (name) {
       var isAux = auxTables.indexOf(name) !== -1;
-      var sheet = (cache && cache.sheets.get(name)) || (!isAux || fullScan ? book.getSheetByName(name) : null);
+      var hasAuxCached = isAux && Number.isSafeInteger(auxCached[name]) && auxCached[name] >= 0;
+      var sheet = (cache && cache.sheets.get(name)) || (!isAux || fullScan || !hasAuxCached ? book.getSheetByName(name) : null);
       var used;
       if (sheet) {
         used = Math.max(0, sheet.getLastRow() - 1);
         if (isAux) { auxUpdates[name] = used; auxUpdated = true; }
-      } else if (isAux && Number.isSafeInteger(auxCached[name]) && auxCached[name] >= 0) {
+      } else if (hasAuxCached) {
         used = auxCached[name];
       } else {
         used = 0;
+        if (isAux) { auxUpdates[name] = 0; auxUpdated = true; }
       }
       var percent = Math.min(100, Math.round((used * 100) / DOCDUE_ROW_LIMIT_));
       storage.tables[name] = { used: used, limit: DOCDUE_ROW_LIMIT_, percent: percent };
@@ -345,7 +353,12 @@ function withUploadDatabase_(operation, fallbackCode) {
 }
 
 function activeCache_(book) {
-  return DOCDUE_ACTIVE_CACHE_ && DOCDUE_ACTIVE_CACHE_.book === book ? DOCDUE_ACTIVE_CACHE_ : null;
+  if (!DOCDUE_ACTIVE_CACHE_ || !book) return null;
+  if (DOCDUE_ACTIVE_CACHE_.book === book) return DOCDUE_ACTIVE_CACHE_;
+  if (DOCDUE_ACTIVE_CACHE_.bookId && typeof book.getId === 'function' && String(book.getId() || '') === DOCDUE_ACTIVE_CACHE_.bookId) {
+    return DOCDUE_ACTIVE_CACHE_;
+  }
+  return null;
 }
 
 function invalidateCache_(book, table, clearParts) {
@@ -373,10 +386,11 @@ function schemaReadySignature_(auth) {
 function withDatabaseLock_(auth, operation, waitMs, options) {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(waitMs === undefined ? 10000 : waitMs)) fail_('BUSY', 'มีรายการกำลังบันทึก กรุณาลองอีกครั้ง');
-  var book = auth.book;
   var prevCache = DOCDUE_ACTIVE_CACHE_;
-  DOCDUE_ACTIVE_CACHE_ = { book: book, sheets: new Map(), tables: new Map(), rowIds: new Map(), parts: null };
   try {
+    var book = auth.book;
+    var bookId = book && typeof book.getId === 'function' ? String(book.getId() || '') : '';
+    DOCDUE_ACTIVE_CACHE_ = { book: book, bookId: bookId, sheets: new Map(), tables: new Map(), rowIds: new Map(), parts: null, allowOverLimit: Boolean(options && options.allowOverLimit) };
     if (book.getSpreadsheetTimeZone() !== DOCDUE_TIMEZONE_) fail_('TIMEZONE_INVALID', 'เขตเวลาฐานข้อมูลต้องเป็น Asia/Bangkok');
     var schemaSig = schemaReadySignature_(auth);
     if (!(options && options.skipSchemaMigration) && auth.properties.getProperty(DOCDUE_SCHEMA_READY_KEY_) !== schemaSig) {
@@ -526,7 +540,7 @@ function renewDocument(request) {
     if (original.lifecycle !== 'active' || original.revision !== request.revision) fail_('CONFLICT', 'รายการเดิมเปลี่ยนไปแล้ว กรุณาโหลดข้อมูลล่าสุด');
     if (original.expiryMode === 'undated') fail_('VALIDATION_FAILED', 'เอกสารที่ไม่มีวันหมดอายุใช้การแก้ไขรายการ');
     if (input.endDate <= date_(original.endDate)) fail_('VALIDATION_FAILED', 'วันสิ้นสุดรอบใหม่ต้องช้ากว่าวันสิ้นสุดรอบเดิม');
-    var branch = readTable_(book, 'Branches').find(function (row) { return row.name === input.branch && boolean_(row.active); });
+    var branch = readTable_(book, 'Branches').find(function (row) { return text_(row.name) === input.branch && boolean_(row.active); });
     var recipients = readTable_(book, 'Recipients');
     var recipientById = new Map(recipients.map(function (row) { return [row.id, row]; }));
     assertNewRecipientSelections_(auth.properties, input.recipientIds, original, input.notify);
@@ -545,7 +559,7 @@ function renewDocument(request) {
     var stamp = new Date().toISOString();
     var old = rowImage_(original);
     var renewed = Object.assign({}, old, { lifecycle: 'renewed', revision: old.revision + 1, updatedAt: stamp, updatedBy: auth.email });
-    var next = Object.assign({}, old, { id: Utilities.getUuid(), previousId: id, companyName: input.companyName, documentNumber: input.documentNumber, name: input.name, detail: input.detail, branchId: branch.id, startDate: input.startDate, endDate: input.endDate, expiryMode: '', attachment: '', notify: input.notify, reminderDays: JSON.stringify(input.reminderDays), recipientIds: JSON.stringify(input.recipientIds), lifecycle: 'active', revision: 1, scheduleRevision: 1, createdAt: stamp, createdBy: auth.email, updatedAt: stamp, updatedBy: auth.email });
+    var next = Object.assign({}, old, { id: Utilities.getUuid(), previousId: id, companyName: input.companyName, documentNumber: input.documentNumber, name: input.name, detail: input.detail === undefined ? old.detail : input.detail, branchId: branch.id, startDate: input.startDate, endDate: input.endDate, expiryMode: '', attachment: '', notify: input.notify, reminderDays: JSON.stringify(input.reminderDays), recipientIds: JSON.stringify(input.recipientIds), lifecycle: 'active', revision: 1, scheduleRevision: 1, createdAt: stamp, createdBy: auth.email, updatedAt: stamp, updatedBy: auth.email });
     Object.assign(next, documentReportFields_(Object.assign({}, old, input)), { closeNote: '' });
     if (attachment) {
       var meta = attachment.signature;
@@ -619,11 +633,11 @@ function listArchivedDocuments(request) {
     var query = search.trim().toLocaleLowerCase('th');
     var rows = readTable_(book, 'Documents');
     uniqueIds_(rows);
-    var branches = new Map(readTable_(book, 'Branches').map(function (row) { return [row.id, row.name]; }));
+    var branches = new Map(readTable_(book, 'Branches').map(function (row) { return [row.id, text_(row.name)]; }));
     var matches = rows.filter(function (row) {
       return row.lifecycle === 'archived';
     }).map(function (row) {
-      return { row: row, companyName: optionalText_(row.companyName, 200), documentNumber: optionalText_(row.documentNumber, 150), name: text_(row.name), detail: text_(row.detail), closeNote: optionalText_(row.closeNote, 500) };
+      return { row: row, companyName: optionalText_(row.companyName, 200), documentNumber: optionalText_(row.documentNumber, 150), name: text_(row.name), detail: text_(row.detail, true), closeNote: optionalText_(row.closeNote, 500) };
     }).filter(function (item) {
       return [item.companyName, item.documentNumber, item.name, item.detail, item.closeNote].join(' ').toLocaleLowerCase('th').indexOf(query) !== -1;
     }).map(function (item) {
@@ -650,7 +664,7 @@ function getDocumentHistory(request) {
     var records = series.map(function (row) {
       var branch = branches.find(function (item) { return item.id === row.branchId; });
       if (!branch) fail_('DATA_INVALID', 'ไม่พบสาขาของประวัติ');
-      return Object.assign({ id: row.id, seriesId: row.seriesId, previousId: row.previousId, companyName: optionalText_(row.companyName, 200), documentNumber: optionalText_(row.documentNumber, 150), name: text_(row.name), detail: text_(row.detail), branch: branch.name, attachment: publicAttachment_(row), closeNote: optionalText_(row.closeNote, 500), lifecycle: row.lifecycle, revision: row.revision, notify: boolean_(row.notify), reminderDays: array_(row.reminderDays), recipientIds: array_(row.recipientIds), createdAt: rowImage_(row).createdAt }, documentReportFields_(row), documentDates_(row));
+      return Object.assign({ id: row.id, seriesId: row.seriesId, previousId: row.previousId, companyName: optionalText_(row.companyName, 200), documentNumber: optionalText_(row.documentNumber, 150), name: text_(row.name), detail: text_(row.detail, true), branch: text_(branch.name), attachment: publicAttachment_(row), closeNote: optionalText_(row.closeNote, 500), lifecycle: row.lifecycle, revision: row.revision, notify: boolean_(row.notify), reminderDays: array_(row.reminderDays), recipientIds: array_(row.recipientIds), createdAt: rowImage_(row).createdAt }, documentReportFields_(row), documentDates_(row));
     }).sort(function (a, b) { return b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id); });
     var ids = series.map(function (row) { return row.id; });
     var audit = readTable_(book, 'AuditLog').filter(function (row) { return ids.indexOf(row.documentId) !== -1; }).map(function (row) { return { action: row.action, at: row.at instanceof Date ? row.at.toISOString() : String(row.at), actor: row.actor }; }).sort(function (a, b) { return b.at.localeCompare(a.at); });
@@ -679,7 +693,7 @@ function validDocumentId_(value) {
 }
 
 function inputText_(value, maximum) {
-  if (typeof value !== 'string' || !value.trim() || value.trim().length > maximum) fail_('VALIDATION_FAILED', 'กรุณาระบุชื่อและรายละเอียดให้ครบตามจำนวนตัวอักษรที่กำหนด');
+  if (typeof value !== 'string' || !value.trim() || value.trim().length > maximum) fail_('VALIDATION_FAILED', 'กรุณากรอกข้อมูลที่จำเป็นให้ครบตามจำนวนตัวอักษรที่กำหนด');
   return value.trim();
 }
 
@@ -719,7 +733,7 @@ function documentInput_(input) {
     id: input.id === undefined ? null : validDocumentId_(input.id),
     revision: input.id === undefined ? null : input.revision,
     companyName: inputOptionalText_(input.companyName, 200), documentNumber: inputOptionalText_(input.documentNumber, 150),
-    name: inputText_(input.name, 150), detail: inputText_(input.detail, 500),
+    name: inputText_(input.name, 150), detail: input.detail === undefined ? undefined : inputText_(input.detail, 500),
     branch: inputText_(input.branch, 100), startDate: undated && (input.startDate === '' || input.startDate === undefined) ? '' : inputDate_(input.startDate), endDate: undated ? '' : inputDate_(input.endDate),
     notify: undated ? false : input.notify, reminderDays: undated ? [] : input.reminderDays, recipientIds: undated ? [] : input.recipientIds
   };
@@ -757,12 +771,19 @@ function documentNumberKey_(value) {
 function assertUniqueDocumentNumber_(number, seriesId, documents, audits) {
   var key = documentNumberKey_(number);
   if (!key) return;
-  var pendingCreates = audits.filter(function (audit) {
-    return audit.action === 'pending:create' || audit.action === 'conflict:create';
-  }).map(function (audit) {
-    return JSON.parse(audit.after).document;
+  var pendingRows = [];
+  audits.forEach(function (audit) {
+    if (['pending:create', 'conflict:create', 'conflict:update', 'conflict:renew'].indexOf(audit.action) === -1) return;
+    var parsed;
+    try { parsed = JSON.parse(audit.after); } catch (_) { return; }
+    if (parsed && parsed.document) pendingRows.push(parsed.document);
+    if (parsed && Array.isArray(parsed.changes)) {
+      parsed.changes.forEach(function (change) {
+        if (change && change.table === 'Documents' && change.after) pendingRows.push(change.after);
+      });
+    }
   });
-  if (documents.concat(pendingCreates).some(function (row) {
+  if (documents.concat(pendingRows).some(function (row) {
     return (row.seriesId || row.id) !== seriesId && documentNumberKey_(row.documentNumber) === key;
   })) fail_('DUPLICATE_DOCUMENT_NUMBER', 'เลขที่เอกสารนี้ถูกใช้แล้ว กรุณาระบุเลขอื่น');
 }
@@ -805,7 +826,7 @@ function mutateDocument_(auth, book, request, operation, uploadedAttachment) {
   if (operation === 'close') {
     after = Object.assign({}, rowImage_(before), { lifecycle: 'archived', closeNote: input.closeNote, revision: before.revision + 1, updatedAt: stamp, updatedBy: auth.email });
   } else {
-    var branch = readTable_(book, 'Branches').find(function (row) { return row.name === input.branch && boolean_(row.active); });
+    var branch = readTable_(book, 'Branches').find(function (row) { return text_(row.name) === input.branch && boolean_(row.active); });
     if (!branch) fail_('VALIDATION_FAILED', 'กรุณาเลือกสาขาที่เปิดใช้งาน');
     var recipients = readTable_(book, 'Recipients');
     var recipientById = new Map(recipients.map(function (row) { return [row.id, row]; }));
@@ -821,7 +842,8 @@ function mutateDocument_(auth, book, request, operation, uploadedAttachment) {
     var id = before ? before.id : Utilities.getUuid();
     after = {
       id: id, seriesId: before ? before.seriesId : id, previousId: before ? before.previousId : '',
-      name: input.name, detail: input.detail, branchId: branch.id, startDate: input.startDate, endDate: input.endDate,
+      name: input.name, detail: input.detail === undefined ? (before ? before.detail : '') : input.detail,
+      branchId: branch.id, startDate: input.startDate, endDate: input.endDate,
       notify: input.notify, reminderDays: JSON.stringify(input.reminderDays), recipientIds: JSON.stringify(input.recipientIds),
       lifecycle: 'active', revision: before ? before.revision + 1 : 1,
       createdAt: before ? rowImage_(before).createdAt : stamp, createdBy: before ? before.createdBy : auth.email, updatedAt: stamp, updatedBy: auth.email,
@@ -1008,7 +1030,7 @@ function notificationJobs_(book) {
 function writeNotificationJob_(book, job) {
   var sheet = checkedTableSheet_(book, 'NotificationJobs');
   var index = physicalRow_(sheet, job.id, 'NotificationJobs');
-  if (!index && sheet.getLastRow() >= 10001) fail_('DATA_LIMIT', 'คิวแจ้งเตือนเต็ม');
+  if (!index && sheet.getLastRow() >= DOCDUE_ROW_LIMIT_ + 1) fail_('DATA_LIMIT', 'คิวแจ้งเตือนเต็ม');
   writeObject_(sheet, index || sheet.getLastRow() + 1, 'NotificationJobs', job);
 }
 
@@ -1325,12 +1347,18 @@ function processNotificationRunRow_(auth, book, day, index, report, conflicts) {
       status = processNotificationJob_(auth, book, group, prepared.latest, now, false, cache);
     }
     // NotificationJobs holds the durable send result before this queue checkpoint.
-    sheet.getRange(index, DOCDUE_NOTIFICATION_QUEUE_COLUMNS_.length, 1, 1).setValues([[status]]);
-    SpreadsheetApp.flush();
+    if (status !== 'deferred') {
+      sheet.getRange(index, DOCDUE_NOTIFICATION_QUEUE_COLUMNS_.length, 1, 1).setValues([[status]]);
+      SpreadsheetApp.flush();
+    }
     return status;
   } catch (error) {
     var code = error.safeCode || 'NOTIFICATION_FAILED';
     if (['DATA_INVALID', 'DATA_LIMIT', 'NOTIFICATION_FAILED'].indexOf(code) === -1) throw error;
+    if (code === 'DATA_INVALID') {
+      sheet.getRange(index, DOCDUE_NOTIFICATION_QUEUE_COLUMNS_.length, 1, 1).setValues([['failed']]);
+      SpreadsheetApp.flush();
+    }
     report.failures[code] = (report.failures[code] || 0) + 1;
     return 'failed';
   }
@@ -1364,10 +1392,16 @@ function runNotificationTrigger_(event) {
         return prepareNotificationRun_(auth, book, today, report, conflicts);
       }, 250);
     } catch (error) {
-      if (error.safeCode !== 'BUSY') throw error;
-      report.status = 'deferred';
-      report.outcomes.busy = 1;
-      return report;
+      if (error.safeCode === 'BUSY') {
+        report.status = 'deferred';
+        report.outcomes.busy = 1;
+        return report;
+      }
+      if (error.safeCode === 'DATA_LIMIT') {
+        properties.setProperty(DOCDUE_NOTIFICATION_LAST_STATUS_, today + ':failed');
+        maybeRunAutoArchive_(properties, event, today);
+      }
+      throw error;
     }
     report.status = 'checked';
     report.failures = {};
@@ -1384,20 +1418,36 @@ function runNotificationTrigger_(event) {
           return processNotificationRunRow_(auth, book, today, indices[index], report, conflicts);
         }, 250, { skipSchemaMigration: true });
       } catch (error) {
-        if (error.safeCode !== 'BUSY') throw error;
-        outcome = 'busy';
+        if (error.safeCode === 'BUSY') {
+          outcome = 'busy';
+        } else if (error.safeCode === 'DATA_LIMIT') {
+          report.failures.DATA_LIMIT = (report.failures.DATA_LIMIT || 0) + 1;
+          outcome = 'failed';
+        } else {
+          throw error;
+        }
       }
       report.outcomes[outcome] = (report.outcomes[outcome] || 0) + 1;
     }
     if (!report.outcomes.failed) delete report.failures;
     if (indices.length && report.outcomes.failed === indices.length) {
       report.status = 'failed';
+      properties.setProperty(DOCDUE_NOTIFICATION_LAST_STATUS_, today + ':failed');
+      maybeRunAutoArchive_(properties, event, today);
       console.log(JSON.stringify(report));
       fail_('NOTIFICATION_FAILED', 'ยังยืนยันผลรอบแจ้งเตือนไม่ได้');
     }
-    if (report.outcomes.failed) report.status = 'partial_failure';
-    else if (report.outcomes.busy || report.outcomes.deferred) report.status = 'deferred';
-    else if (notificationDay_(new Date()) === today) properties.setProperty(DOCDUE_NOTIFICATION_FINISHED_, today);
+    if (report.outcomes.failed) {
+      report.status = 'partial_failure';
+      properties.setProperty(DOCDUE_NOTIFICATION_LAST_STATUS_, today + ':partial_failure');
+      maybeRunAutoArchive_(properties, event, today);
+    } else if (report.outcomes.busy || report.outcomes.deferred) {
+      report.status = 'deferred';
+      properties.setProperty(DOCDUE_NOTIFICATION_LAST_STATUS_, today + ':deferred');
+    } else if (notificationDay_(new Date()) === today) {
+      properties.setProperty(DOCDUE_NOTIFICATION_FINISHED_, today);
+      properties.setProperty(DOCDUE_NOTIFICATION_LAST_STATUS_, today + ':finished');
+    }
     return report;
   });
 }
@@ -1423,7 +1473,8 @@ function notificationMessage_(book, group, day, cache) {
   var location = optionalText_(document.location, 250);
   var lines = ['แจ้งเตือนเอกสาร DocDue', title];
   if (documentNumber) lines.push('เลขที่เอกสาร ' + documentNumber);
-  lines.push(text_(document.detail));
+  var detail = text_(document.detail, true);
+  if (detail) lines.push(detail);
   if (documentType) lines.push('ประเภท ' + documentType);
   lines.push('สาขา ' + text_(branch.name));
   if (location) lines.push('สถานที่ ' + location);
@@ -1494,7 +1545,9 @@ function processEmailNotificationJob_(auth, book, group, job, now, manual, cache
   }
   if (quota < 1) {
     if (uncertain) fail_('MAIL_QUOTA_EXCEEDED', 'บัญชีเจ้าของชีตใช้โควตาส่งอีเมลครบแล้ว');
-    return setNotificationStatus_(book, job, 'needs_fix', 'MAIL_QUOTA_EXCEEDED');
+    if (manual) return setNotificationStatus_(book, job, 'needs_fix', 'MAIL_QUOTA_EXCEEDED');
+    setNotificationStatus_(book, job, 'pending', 'MAIL_QUOTA_EXCEEDED');
+    return 'deferred';
   }
   return sendEmailNotificationJob_(auth, book, job, now, emailNotificationPayload_(book, group, notificationDay_(now), cache), uncertain, manual);
 }
@@ -1502,7 +1555,7 @@ function processEmailNotificationJob_(auth, book, group, job, now, manual, cache
 function sendEmailNotificationJob_(auth, book, job, now, payload, uncertain, manual) {
   var attempts = checkedTableSheet_(book, 'NotificationAttempts');
   var index = attempts.getLastRow() + 1;
-  if (index > 10001) fail_('DATA_LIMIT', 'ประวัติการส่งแจ้งเตือนเต็ม');
+  if (index > DOCDUE_ROW_LIMIT_ + 1) fail_('DATA_LIMIT', 'ประวัติการส่งแจ้งเตือนเต็ม');
   var stamp = now.toISOString();
   job.status = 'sending';
   job.retryKey = validRequestId_(Utilities.getUuid());
@@ -1612,7 +1665,7 @@ function sendEmailTest(request) {
     var target = mailTestTarget_(book, request);
     var uncertain = mailTestUncertain_(audits, request.recipientId, acknowledgeUncertainRequestId, auth.email, auth.owner);
     var auditSheet = checkedTableSheet_(book, 'AuditLog');
-    if (auditSheet.getLastRow() >= 10001) fail_('DATA_LIMIT', 'ประวัติเกินขอบเขตรุ่นนี้ กรุณาติดต่อผู้ดูแล');
+    if (auditSheet.getLastRow() >= DOCDUE_ROW_LIMIT_ + 1) fail_('DATA_LIMIT', 'ประวัติเกินขอบเขตรุ่นนี้ กรุณาติดต่อผู้ดูแล');
     var audit = { id: requestId, documentId: '', before: '', actor: auth.email, at: new Date().toISOString() };
     var data = { request: signature, recipientId: request.recipientId, channel: 'email' };
     var row = auditSheet.getLastRow() + 1;
@@ -1689,7 +1742,7 @@ function deliverMailTest_(sheet, row, audit, data, target, uncertain, queuePrope
   uncertain.forEach(function (pending) {
     pending.row.action = 'email-test-checked';
     pending.row.after = JSON.stringify(Object.assign({}, pending.result, { state: 'checked-no-message', errorCode: 'MAIL_RESULT_UNKNOWN' }));
-    writeObject_(sheet, physicalRow_(sheet, pending.row.id), 'AuditLog', pending.row);
+    writeObject_(sheet, physicalRow_(sheet, pending.row.id, 'AuditLog'), 'AuditLog', pending.row);
   });
   if (uncertain.length) SpreadsheetApp.flush();
   var configuredOrg = String(PropertiesService.getScriptProperties().getProperty('DOCDUE_ORG_NAME') || '').trim();
@@ -1706,9 +1759,15 @@ function deliverMailTest_(sheet, row, audit, data, target, uncertain, queuePrope
 
 function mailTestQueue_(properties) {
   var entries = properties.getProperties();
-  return Object.keys(entries).filter(function (key) {
-    return key.indexOf(DOCDUE_EMAIL_TEST_QUEUE_PREFIX_) === 0;
-  }).map(function (key) { return JSON.parse(entries[key]); });
+  var result = [];
+  Object.keys(entries).forEach(function (key) {
+    if (key.indexOf(DOCDUE_EMAIL_TEST_QUEUE_PREFIX_) !== 0) return;
+    try {
+      var parsed = JSON.parse(entries[key]);
+      if (parsed && typeof parsed === 'object' && typeof parsed.id === 'string' && typeof parsed.at === 'string') result.push(parsed);
+    } catch (_) { /* Ignore malformed queue entries so valid items remain processable. */ }
+  });
+  return result;
 }
 
 function installEmailTestTrigger_() {
@@ -1745,13 +1804,16 @@ function runEmailTestTrigger_(event) {
       var entries = mailTestQueue_(properties).sort(function (a, b) { return a.at.localeCompare(b.at); }).slice(0, 5);
       entries.forEach(function (entry) {
         var key = DOCDUE_EMAIL_TEST_QUEUE_PREFIX_ + entry.id;
-        var audit = audits.find(function (row) { return row.id === entry.id && row.actor === entry.actor && row.at === entry.at && row.action === 'email-test-queued'; });
+        var audit = audits.find(function (row) {
+          var rowAt = row.at instanceof Date ? row.at.toISOString() : String(row.at);
+          return row.id === entry.id && row.actor === entry.actor && rowAt === entry.at && row.action === 'email-test-queued';
+        });
         var data = { request: entry.request, recipientId: entry.recipientId, channel: 'email' };
         if (!audit || audit.after !== JSON.stringify(Object.assign({}, data, { state: 'queued', errorCode: '' }))) {
           properties.deleteProperty(key);
           return;
         }
-        var row = physicalRow_(sheet, audit.id);
+        var row = physicalRow_(sheet, audit.id, 'AuditLog');
         var request = JSON.parse(entry.request);
         var target;
         var uncertain;
@@ -1995,6 +2057,8 @@ function payloadPartsSheet_(book) {
       JSON.stringify(sheet.getRange(1, 1, 1, DOCDUE_PARTS_HEADER_.length).getValues()[0]) !== JSON.stringify(DOCDUE_PARTS_HEADER_)) {
     fail_('SCHEMA_INVALID', 'กรุณาให้เจ้าของชีตตรวจแท็บ DocumentPayloadParts');
   }
+  var cache = activeCache_(book);
+  if (cache) cache.sheets.set(DOCDUE_PARTS_SHEET_, sheet);
   return sheet;
 }
 
@@ -2003,7 +2067,7 @@ function payloadPartsIndex_(book) {
   if (cache && cache.parts) return cache.parts;
   var sheet = payloadPartsSheet_(book);
   var last = sheet.getLastRow();
-  if (last > DOCDUE_ROW_LIMIT_ + 1) fail_('DATA_LIMIT', 'ชีต DocumentPayloadParts เต็ม');
+  if (last > DOCDUE_ROW_LIMIT_ + 1 && !(cache && cache.allowOverLimit)) fail_('DATA_LIMIT', 'ชีต DocumentPayloadParts เต็ม');
   var groups = new Map();
   if (last > 1) sheet.getRange(2, 1, last - 1, 2).getValues().forEach(function (row, offset) {
     if (!row[0] && row[1] === '') return;
@@ -2325,7 +2389,7 @@ function readTable_(book, name) {
   var sheet = checkedTableSheet_(book, name);
   var columns = DOCDUE_SCHEMA_[name];
   var last = sheet.getLastRow();
-  if (last > DOCDUE_ROW_LIMIT_ + 1) fail_('DATA_LIMIT', 'แท็บ ' + name + ' มีข้อมูลเกินขอบเขตรุ่นนี้ กรุณาให้ผู้ดูแลตรวจสอบ');
+  if (last > DOCDUE_ROW_LIMIT_ + 1 && !(cache && cache.allowOverLimit)) fail_('DATA_LIMIT', 'แท็บ ' + name + ' มีข้อมูลเกินขอบเขตรุ่นนี้ กรุณาให้ผู้ดูแลตรวจสอบ');
   if (last < 2) {
     if (cache) {
       cache.tables.set(name, []);
@@ -2359,8 +2423,8 @@ function readTable_(book, name) {
   return rows;
 }
 
-function text_(value) {
-  if (typeof value !== 'string' || !value.trim()) fail_('DATA_INVALID', 'พบข้อมูลบังคับที่ว่างหรือชนิดข้อมูลไม่ถูกต้อง');
+function text_(value, allowBlank) {
+  if (typeof value !== 'string' || (allowBlank !== true && !value.trim())) fail_('DATA_INVALID', 'พบข้อมูลบังคับที่ว่างหรือชนิดข้อมูลไม่ถูกต้อง');
   return value.trim();
 }
 
@@ -2484,7 +2548,7 @@ function formatRawRowForWrite_(table, header, row) {
   var typed = DOCDUE_TYPED_COLUMNS_[table] || (table === DOCDUE_PARTS_SHEET_ ? { partIndex: true } : {});
   return header.map(function (key, index) {
     var value = row[index];
-    if (value instanceof Date) value = value.toISOString();
+    if (value instanceof Date) value = table === 'NotificationJobs' && key === 'dueDate' ? date_(value) : value.toISOString();
     return sheetValue_(value, !typed[key]);
   });
 }
@@ -2496,6 +2560,12 @@ function archiveSchemaFor_(table) {
 function ensureArchiveBookSheets_(archiveBook) {
   var targets = ['AuditLog', 'NotificationJobs', 'NotificationAttempts', DOCDUE_PARTS_SHEET_];
   var blank = archiveBook.getSheetByName('Sheet1');
+  if (!blank && typeof archiveBook.getSheets === 'function') {
+    var sheets = archiveBook.getSheets();
+    if (sheets.length === 1 && sheets[0].getLastRow() === 0 && targets.indexOf(sheets[0].getName()) === -1) {
+      blank = sheets[0];
+    }
+  }
   targets.forEach(function (name, index) {
     var header = archiveSchemaFor_(name);
     var sheet = archiveBook.getSheetByName(name);
@@ -2526,10 +2596,20 @@ function archiveBookHasCapacity_(archiveBook, neededCounts) {
   });
 }
 
-function openOrCreateArchiveBook_(properties, year, neededCounts) {
+function openOrCreateArchiveBook_(properties, year, neededCounts, mainBookId, ownerEmail) {
+  var mainId = String(mainBookId || properties.getProperty('SPREADSHEET_ID') || '').trim();
   var manualId = String(properties.getProperty('DOCDUE_ARCHIVE_SPREADSHEET_ID') || '').trim();
-  if (manualId && /^[A-Za-z0-9_-]+$/.test(manualId)) {
+  if (manualId) {
+    if (!/^[A-Za-z0-9_-]+$/.test(manualId)) fail_('ARCHIVE_CONFIG_INVALID', 'รูปแบบ DOCDUE_ARCHIVE_SPREADSHEET_ID ไม่ถูกต้อง');
+    if (mainId && manualId === mainId) fail_('ARCHIVE_CONFIG_INVALID', 'DOCDUE_ARCHIVE_SPREADSHEET_ID ต้องไม่ซ้ำกับชีตหลัก');
     var manualBook = SpreadsheetApp.openById(manualId);
+    if (ownerEmail && typeof manualBook.getOwner === 'function') {
+      var manualOwner = manualBook.getOwner();
+      var manualOwnerEmail = manualOwner ? (manualOwner.getEmail() || '').trim().toLowerCase() : '';
+      if (!manualOwnerEmail || manualOwnerEmail !== ownerEmail) {
+        fail_('ARCHIVE_CONFIG_INVALID', 'ไฟล์ Archive ที่กำหนดต้องเป็นของเจ้าของชีตหลัก');
+      }
+    }
     ensureArchiveBookSheets_(manualBook);
     if (archiveBookHasCapacity_(manualBook, neededCounts)) {
       return { book: manualBook, name: typeof manualBook.getName === 'function' ? manualBook.getName() : 'DocDue-Archive', part: 1 };
@@ -2543,15 +2623,27 @@ function openOrCreateArchiveBook_(properties, year, neededCounts) {
   }
   var nextPart = 1;
   if (stored && typeof stored.id === 'string' && /^[A-Za-z0-9_-]+$/.test(stored.id)) {
+    if (mainId && stored.id === mainId) fail_('ARCHIVE_CONFIG_INVALID', 'ไฟล์ Archive รายปีต้องไม่ซ้ำกับชีตหลัก');
     nextPart = Number.isSafeInteger(stored.part) && stored.part >= 1 ? stored.part + 1 : 2;
+    var existing = null;
     try {
-      var existing = SpreadsheetApp.openById(stored.id);
+      existing = SpreadsheetApp.openById(stored.id);
+    } catch (openError) {
+      var msg = String(openError && openError.message || '');
+      if (!/not found|missing|inaccessible|no item|deleted|trashed|permission/i.test(msg)) throw openError;
+    }
+    if (existing) {
+      if (ownerEmail && typeof existing.getOwner === 'function') {
+        var existingOwner = existing.getOwner();
+        var existingOwnerEmail = existingOwner ? (existingOwner.getEmail() || '').trim().toLowerCase() : '';
+        if (!existingOwnerEmail || existingOwnerEmail !== ownerEmail) {
+          fail_('ARCHIVE_CONFIG_INVALID', 'ไฟล์ Archive รายปีต้องเป็นของเจ้าของชีตหลัก');
+        }
+      }
       ensureArchiveBookSheets_(existing);
       if (archiveBookHasCapacity_(existing, neededCounts)) {
         return { book: existing, name: stored.name || ('DocDue-Archive-' + year), part: stored.part || 1 };
       }
-    } catch (_) {
-      // If a previously saved archive file was removed or is inaccessible, roll over cleanly to a new part.
     }
   }
   var name = nextPart === 1 ? 'DocDue-Archive-' + year : 'DocDue-Archive-' + year + '-' + nextPart;
@@ -2609,14 +2701,12 @@ function appendArchiveRowsVerified_(archiveBook, table, rows) {
 function compactSheetRows_(book, sheet, table, keepRows) {
   var header = archiveSchemaFor_(table);
   var oldLast = sheet.getLastRow();
-  if (keepRows.length) {
-    var encoded = keepRows.map(function (row) { return formatRawRowForWrite_(table, header, row); });
-    if (keepRows.length + 1 > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), keepRows.length + 1 - sheet.getMaxRows());
+  var encoded = keepRows.map(function (row) { return formatRawRowForWrite_(table, header, row); });
+  var totalRows = Math.max(encoded.length, Math.max(0, oldLast - 1));
+  if (totalRows > 0) {
+    while (encoded.length < totalRows) encoded.push(new Array(header.length).fill(''));
+    if (totalRows + 1 > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), totalRows + 1 - sheet.getMaxRows());
     sheet.getRange(2, 1, encoded.length, header.length).setValues(encoded);
-  }
-  var clearStart = keepRows.length + 2;
-  if (oldLast >= clearStart) {
-    sheet.getRange(clearStart, 1, oldLast - clearStart + 1, header.length).clearContent();
   }
   SpreadsheetApp.flush();
   invalidateCache_(book, table, table === DOCDUE_PARTS_SHEET_);
@@ -2746,6 +2836,7 @@ function selectArchivableRows_(book, now, today, retentionDays, batchLimit) {
   var partsToArchive = [];
   var orphanPartsCount = 0;
   if (partsSheet && partsSheet.getLastRow() > 1) {
+    partsSheet = payloadPartsSheet_(book);
     var partsRaw = readRawRows_(partsSheet, DOCDUE_PARTS_HEADER_.length);
     var liveKeys = new Set();
     var docHeader = DOCDUE_SCHEMA_.Documents;
@@ -2783,6 +2874,7 @@ function selectArchivableRows_(book, now, today, retentionDays, batchLimit) {
 function pruneOrphanPayloadParts_(book) {
   var sheet = book.getSheetByName(DOCDUE_PARTS_SHEET_);
   if (!sheet || sheet.getLastRow() <= 1) return 0;
+  sheet = payloadPartsSheet_(book);
   var raw = readRawRows_(sheet, DOCDUE_PARTS_HEADER_.length);
   var referenced = collectReferencedPayloadKeys_(book);
   var keep = raw.filter(function (row) { return referenced.has(String(row[0] || '')); });
@@ -2796,6 +2888,7 @@ function saveArchiveResult_(properties, summary, markCheckedToday) {
     at: summary.at,
     day: summary.day,
     archivedTotal: summary.archivedTotal,
+    prunedParts: summary.prunedParts || 0,
     byTable: summary.byTable,
     archiveBookName: summary.archiveBookName || '',
     remaining: summary.remaining || 0,
@@ -2849,7 +2942,8 @@ function runArchivePass_(auth, book, now, today, options) {
       AuditLog: selection.audits.selected.length
     };
     neededCounts[DOCDUE_PARTS_SHEET_] = selection.partsToArchive.length;
-    var target = openOrCreateArchiveBook_(auth.properties, today.slice(0, 4), neededCounts);
+    var mainBookId = typeof book.getId === 'function' ? book.getId() : String(auth.properties.getProperty('SPREADSHEET_ID') || '').trim();
+    var target = openOrCreateArchiveBook_(auth.properties, today.slice(0, 4), neededCounts, mainBookId, auth.email);
     archiveBookName = target.name;
     // Phase 1: Copy + readback verify EVERY table into archive book before touching the main sheet.
     appendArchiveRowsVerified_(target.book, DOCDUE_PARTS_SHEET_, selection.partsToArchive);
@@ -2873,6 +2967,7 @@ function runArchivePass_(auth, book, now, today, options) {
     at: stamp,
     day: today,
     archivedTotal: selection.totalRows,
+    prunedParts: prunedParts,
     byTable: byTable,
     archiveBookName: archiveBookName,
     remaining: selection.remaining,
@@ -2891,15 +2986,16 @@ function maybeRunAutoArchive_(properties, event, today) {
     return withDatabaseLock_(auth, function (lockedAuth, book) {
       verifyNotificationTrigger_(lockedAuth.properties, event);
       return runArchivePass_(lockedAuth, book, new Date(), today, {});
-    }, 250);
+    }, 250, { allowOverLimit: true });
   } catch (error) {
     var code = error && error.safeCode ? error.safeCode : 'ARCHIVE_FAILED';
     var stamp = new Date().toISOString();
     if (code === 'BUSY') {
-      saveArchiveResult_(properties, { at: stamp, day: today, archivedTotal: 0, byTable: {}, archiveBookName: prev.lastArchiveName, remaining: prev.remaining, status: 'deferred', errorCode: 'BUSY' }, false);
+      saveArchiveResult_(properties, { at: stamp, day: today, archivedTotal: 0, prunedParts: 0, byTable: {}, archiveBookName: prev.lastArchiveName, remaining: prev.remaining, status: 'deferred', errorCode: 'BUSY' }, false);
       return null;
     }
-    saveArchiveResult_(properties, { at: stamp, day: today, archivedTotal: 0, byTable: {}, archiveBookName: prev.lastArchiveName, remaining: prev.remaining, status: 'error', errorCode: code }, true);
+    var permanentError = ['ARCHIVE_CONFIG_INVALID', 'ARCHIVE_SCHEMA_INVALID'].indexOf(code) !== -1;
+    saveArchiveResult_(properties, { at: stamp, day: today, archivedTotal: 0, prunedParts: 0, byTable: {}, archiveBookName: prev.lastArchiveName, remaining: prev.remaining, status: 'error', errorCode: code }, permanentError);
     return null;
   }
 }
@@ -2910,7 +3006,7 @@ function archiveOldLogs_(options) {
     return withDatabaseLock_(notificationOwner_(), function (auth, book) {
       var now = new Date();
       return runArchivePass_(auth, book, now, notificationDay_(now), options || {});
-    });
+    }, undefined, { allowOverLimit: true });
   });
 }
 
@@ -2918,9 +3014,9 @@ function archiveOldLogs_(options) {
 function verifySetup_() {
   var auth = authorize_();
   var book = auth.book;
-  Object.keys(DOCDUE_SCHEMA_).forEach(function (name) { readTable_(book, name); });
   var result = getBootstrap();
   if (!result.ok) fail_(result.error.code, result.error.message);
+  Object.keys(DOCDUE_SCHEMA_).forEach(function (name) { readTable_(book, name); });
   var capacity = renewalCapacity_(book);
   var partsSheet = book.getSheetByName(DOCDUE_PARTS_SHEET_);
   var partsCapacity = partsSheet ? { used: Math.max(0, partsSheet.getLastRow() - 1), limit: DOCDUE_ROW_LIMIT_ } : null;

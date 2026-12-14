@@ -1,0 +1,25 @@
+{
+  "session": "session-39",
+  "sourceDigest": "1a6e52506eaa6627ca7c69f25b2da452b1282d26ea284109fb6d8433e6e49d31",
+  "compiledAt": "2026-12-09T01:23:54.715Z",
+  "compiler": "esbuild@0.25.12 (bundled, build time only)",
+  "runtime": "React 19.2.0 bundled into Index.html (no runtime JS CDN)",
+  "includesDemoRecords": false,
+  "files": {
+    "Code.gs": "7746a0d44b08817894a03972c990f1956f3e4ef38d6eab60c7d1d7d08a5bc479",
+    "Index.html": "3d819725ef519b31fc3cd04e1f669a348dc208ef71186d2ac55a31a96db7941a",
+    "PrivacyPolicy.html": "dceb2873c993d56f44d967065e5213df22e91995ddc6f2c64aa6b65efd069c80",
+    "appsscript.json": "0054a0602608b08a04c6f2edeae31fe33ca05b3b9bb4ffbeb98e62a3b008545c"
+  },
+  "attachmentService": {
+    "Code.gs": "529b7b52bffce476376dca8abd1adc3bfe5f0215e8e3d7384a155d65ce7bdf47",
+    "appsscript.json": "3c7a7796becfe08e0718e2fddaca35cbbbf9cca1b397bcb0aa1431842d342c46"
+  },
+  "setupDigest": "f8de52208c898c7c25c9dc1b2586f7b08775ee9c660db68e3046103fbe8146d1",
+  "frontendDigest": "71b6579291ba5abf7837f6302c6c707d447488aa8bbbad6d0574b174c903ad17",
+  "testCode": {
+    "path": "test-10/Code.gs",
+    "sha256": "0e7c65c92dfb15b30fefcec95830291a22b5646bd8aa831da986e60a7a799171",
+    "hour": 10
+  }
+}

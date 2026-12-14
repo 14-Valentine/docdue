@@ -1,0 +1,20 @@
+{
+  "session": "session-11",
+  "sourceDigest": "363cd98ec8ca860d5a9d73653bf93a154f8b34d16f24838af95a92a77fd830b4",
+  "compiledAt": "2026-11-23T02:03:59.100Z",
+  "compiler": "@babel/standalone@7.28.5 (build time only)",
+  "runtime": "React 19.2.0 via pinned HTTPS ESM CDN",
+  "includesDemoRecords": false,
+  "files": {
+    "Code.gs": "7a0cf15fcb08b87046af5b51beb9c13ee5bb584e261daa73a16da3ef91a6a0eb",
+    "Index.html": "0b6949087852e54d4565f7d266965afb293defb3ccd07de77eab1816cda905cd",
+    "PrivacyPolicy.html": "60e59bd9feb0db0b55ef9faac91dc451b65a64a64fbad0d2b20a51cc9c48dbb5",
+    "appsscript.json": "f2dc0426ece130ed9a422d1378e4f50cbd6787affe47e8a425297c4d5a6f4369"
+  },
+  "frontendDigest": "42d351779d39add1ee42f69005aa3e35786987b4b54e7e8a27c3ecbb1905f7fa",
+  "testCode": {
+    "path": "test-10/Code.gs",
+    "sha256": "0481523473e5ea68ae7543c23b1f8a86d78b299347963c82866980d7fa9484ab",
+    "hour": 10
+  }
+}

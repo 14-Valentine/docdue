@@ -64,10 +64,12 @@ function migrateDocDueDocuments_() {
 }
 
 // Run after migrating Documents, using the URL of this environment's Web App.
-function setupDocDueReports_(webAppUrl) {
+// Pass { updateFormulas: true } to upgrade existing DocDue Report tabs to the latest formulas.
+function setupDocDueReports_(webAppUrl, options) {
   if (typeof webAppUrl !== 'string' || !/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(webAppUrl)) {
     throw new Error('ระบุ URL /exec ของ DocDue ในสภาพแวดล้อมนี้');
   }
+  var updateFormulas = Boolean(options && options.updateFormulas === true);
   var book = notificationOwner_().book;
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) throw new Error('มีคำสั่งอื่นกำลังทำงาน กรุณาลองอีกครั้ง');
@@ -75,23 +77,77 @@ function setupDocDueReports_(webAppUrl) {
     checkedTableSheet_(book, 'Documents');
     checkedTableSheet_(book, 'Branches');
     var first = book.getSheetByName('Sheet1');
+    if (!first && typeof book.getSheets === 'function') {
+      var systemTabs = Object.keys(DOCDUE_SCHEMA_).concat([DOCDUE_PARTS_SHEET_, 'NotificationRunQueue', 'Report', 'Report - ปิดแล้ว']);
+      first = book.getSheets().find(function (candidate) {
+        return systemTabs.indexOf(candidate.getName()) === -1 && candidate.getLastRow() === 0;
+      }) || null;
+    }
     var marker = 'DocDueReport';
     var reports = ['Report', 'Report - ปิดแล้ว'].map(function (name, index) {
       var sheet = book.getSheetByName(name);
       var lifecycle = index === 0 ? 'active' : 'archived';
-      var headers = ['ปี', 'สาขา', 'ประเภท', 'เลขที่', 'บริษัท', 'ชื่อเอกสาร', 'สถานที่', 'วันที่เริ่มต้น', 'วันที่สิ้นสุด', 'ค่าใช้จ่าย/งบประมาณ', 'ไฟล์เอกสาร'];
-      if (index === 1) headers.push('หมายเหตุ');
+      var legacyHeaders = ['ปี', 'สาขา', 'ประเภท', 'เลขที่', 'บริษัท', 'ชื่อเอกสาร', 'สถานที่', 'วันที่เริ่มต้น', 'วันที่สิ้นสุด', 'ค่าใช้จ่าย/งบประมาณ', 'ไฟล์เอกสาร'];
+      var headers = legacyHeaders.slice();
+      var filterNotes = [
+        'พิมพ์ปี พ.ศ. เพื่อกรอง เช่น 2569 (เว้นว่าง = ทุกปี)',
+        'เลือกสาขาหรือพิมพ์บางส่วนเพื่อกรอง (เว้นว่าง = ทุกสาขา)',
+        'พิมพ์ประเภทเอกสารบางส่วน เช่น สัญญา, ประกันภัย',
+        'พิมพ์เลขที่เอกสารบางส่วน เช่น DOC-001',
+        'พิมพ์ชื่อบริษัทบางส่วน',
+        'พิมพ์ชื่อเอกสารบางส่วน เช่น พ.ร.บ.',
+        'พิมพ์สถานที่เก็บ/ใช้งานบางส่วน',
+        'พิมพ์วันที่เริ่มต้นหรือเดือน เช่น 2026-05',
+        'พิมพ์วันที่สิ้นสุดหรือเดือน เช่น 2027-05',
+        'พิมพ์ตัวเลขงบประมาณบางส่วน',
+        'พิมพ์ชื่อไฟล์แนบหรือนามสกุล เช่น pdf'
+      ];
+      if (index === 1) {
+        headers.push('หมายเหตุ');
+        filterNotes.push('พิมพ์หมายเหตุการปิดรายการบางส่วน');
+      } else {
+        headers.splice(3, 2);
+        filterNotes.splice(3, 2);
+      }
       if (sheet && !sheet.getDeveloperMetadata().some(function (entry) {
         return entry.getKey() === marker && entry.getValue() === lifecycle;
       })) throw new Error('พบแท็บชื่อ ' + name + ' ที่ไม่ได้สร้างโดย DocDue');
       var formulas = docDueReportFormulas_(lifecycle, webAppUrl);
-      if (sheet && sheet.getLastRow() > 0 &&
-          (JSON.stringify(sheet.getRange(1, 1, 1, headers.length).getValues()[0]) !== JSON.stringify(headers) ||
-           JSON.stringify(sheet.getRange(2, 1, 1, headers.length).getFormulas()[0]) !== JSON.stringify(formulas) ||
-           sheet.getLastColumn() !== headers.length)) {
-        throw new Error('พบหัวตารางหรือสูตรที่เปลี่ยนไปใน ' + name);
+      var needsUpgrade = false;
+      var legacyRow2Formulas = false;
+      var migratedRows = null;
+      if (sheet && sheet.getLastRow() > 0) {
+        var width = sheet.getLastColumn();
+        var existingHeaders = JSON.stringify(sheet.getRange(1, 1, 1, width).getValues()[0]);
+        var legacyLayout = index === 0 && existingHeaders === JSON.stringify(legacyHeaders);
+        if (!legacyLayout && existingHeaders !== JSON.stringify(headers)) {
+          throw new Error('พบหัวตารางหรือสูตรที่เปลี่ยนไปใน ' + name);
+        }
+        var isFormula = function (value) { return typeof value === 'string' && value.charAt(0) === '='; };
+        var row2Formulas = sheet.getLastRow() >= 2 ? sheet.getRange(2, 1, 1, width).getFormulas()[0] : [];
+        var row3Formulas = sheet.getLastRow() >= 3 ? sheet.getRange(3, 1, 1, width).getFormulas()[0] : [];
+        legacyRow2Formulas = row2Formulas.some(isFormula) && !row3Formulas.some(isFormula);
+        var matchesCurrent = !legacyRow2Formulas && JSON.stringify(row3Formulas) === JSON.stringify(formulas);
+        if (!matchesCurrent) {
+          if (!updateFormulas) throw new Error('พบหัวตารางหรือสูตรที่เปลี่ยนไปใน ' + name);
+          needsUpgrade = true;
+        }
+        if (legacyLayout) {
+          var source = legacyRow2Formulas ? row2Formulas : row3Formulas;
+          if (source.length !== width || !source.every(isFormula) || (!legacyRow2Formulas && row2Formulas.some(isFormula))) {
+            throw new Error('พบหัวตารางหรือสูตรที่เปลี่ยนไปใน ' + name);
+          }
+          var previousFilters = sheet.getRange(2, 1, 1, width).getValues()[0];
+          var filters = headers.map(function (header) {
+            var value = legacyRow2Formulas ? '' : previousFilters[legacyHeaders.indexOf(header)];
+            return typeof value === 'string' && /^[=']/.test(value) ? "'" + value : value;
+          });
+          var removed = ['', ''];
+          // Update the headers, aligned filters, and array formula anchors together.
+          migratedRows = [headers.concat(removed), filters.concat(removed), formulas.concat(removed)];
+        }
       }
-      return { name: name, lifecycle: lifecycle, headers: headers, formulas: formulas, sheet: sheet };
+      return { name: name, lifecycle: lifecycle, headers: headers, filterNotes: filterNotes, formulas: formulas, sheet: sheet, needsUpgrade: needsUpgrade, legacyRow2Formulas: legacyRow2Formulas, migratedRows: migratedRows };
     });
     if (!reports[0].sheet && first && first.getLastRow() !== 0) throw new Error('พบข้อมูลใน Sheet1 กรุณาตรวจสอบก่อนสร้าง Report');
     reports.forEach(function (report, index) {
@@ -100,16 +156,47 @@ function setupDocDueReports_(webAppUrl) {
         sheet = index === 0 && first ? first.setName(report.name) : book.insertSheet(report.name);
         sheet.addDeveloperMetadata(marker, report.lifecycle);
       }
-      var rows = DOCDUE_ROW_LIMIT_ + 1;
-      if (sheet.getMaxRows() < rows) sheet.insertRowsAfter(sheet.getMaxRows(), rows - sheet.getMaxRows());
-      if (sheet.getMaxColumns() < report.headers.length) sheet.insertColumnsAfter(sheet.getMaxColumns(), report.headers.length - sheet.getMaxColumns());
+      var rows = DOCDUE_ROW_LIMIT_ + 2;
+      if (sheet.getMaxRows() < rows && typeof sheet.insertRowsAfter === 'function') sheet.insertRowsAfter(sheet.getMaxRows(), rows - sheet.getMaxRows());
+      if (sheet.getMaxColumns() < report.headers.length && typeof sheet.insertColumnsAfter === 'function') sheet.insertColumnsAfter(sheet.getMaxColumns(), report.headers.length - sheet.getMaxColumns());
+      var emptyFilterRow = report.headers.map(function () { return ''; });
       if (sheet.getLastRow() === 0) {
-        sheet.getRange(1, 1, 2, report.headers.length).setValues([report.headers, report.formulas]);
+        sheet.getRange(1, 1, 3, report.headers.length).setValues([report.headers, emptyFilterRow, report.formulas]);
+      } else if (report.migratedRows) {
+        sheet.getRange(1, 1, 3, report.migratedRows[0].length).setValues(report.migratedRows);
+        sheet.getRange(1, report.headers.length + 1, 2, 2).clearFormat().clearNote();
+      } else if (report.needsUpgrade) {
+        if (report.legacyRow2Formulas) {
+          sheet.getRange(2, 1, 1, report.headers.length).setValues([emptyFilterRow]);
+        }
+        sheet.getRange(3, 1, 1, report.headers.length).setValues([report.formulas]);
       }
-      sheet.setFrozenRows(1);
-      sheet.getRange(2, 8, DOCDUE_ROW_LIMIT_, 2).setNumberFormat('yyyy-mm-dd');
-      sheet.getRange(2, 10, DOCDUE_ROW_LIMIT_, 1).setNumberFormat('#,##0.00');
-      sheet.getRange(2, 11, DOCDUE_ROW_LIMIT_, 1).setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
+      sheet.setFrozenRows(2);
+      var headerRange = sheet.getRange(1, 1, 1, report.headers.length);
+      if (typeof headerRange.setFontWeight === 'function') headerRange.setFontWeight('bold');
+      if (typeof headerRange.setBackground === 'function') headerRange.setBackground('#0f2942');
+      if (typeof headerRange.setFontColor === 'function') headerRange.setFontColor('#ffffff');
+      var filterRange = sheet.getRange(2, 1, 1, report.headers.length);
+      if (typeof filterRange.setNumberFormat === 'function') filterRange.setNumberFormat('@');
+      if (typeof filterRange.setBackground === 'function') filterRange.setBackground('#eef5ff');
+      if (typeof filterRange.setNotes === 'function') filterRange.setNotes([report.filterNotes]);
+      var branchCell = sheet.getRange(2, 2, 1, 1);
+      if (typeof SpreadsheetApp.newDataValidation === 'function' && typeof branchCell.setDataValidation === 'function') {
+        var branchSheet = book.getSheetByName('Branches');
+        if (branchSheet) {
+          var rule = SpreadsheetApp.newDataValidation()
+            .requireValueInRange(branchSheet.getRange('B2:B'), true)
+            .setAllowInvalid(true)
+            .build();
+          branchCell.setDataValidation(rule);
+        }
+      }
+      var startDateColumn = report.headers.indexOf('วันที่เริ่มต้น') + 1;
+      sheet.getRange(3, startDateColumn, DOCDUE_ROW_LIMIT_, 2).setNumberFormat('yyyy-mm-dd');
+      sheet.getRange(3, startDateColumn + 2, DOCDUE_ROW_LIMIT_, 1).setNumberFormat('#,##0.00');
+      var fileRange = sheet.getRange(3, startDateColumn + 3, DOCDUE_ROW_LIMIT_, 1);
+      if (index === 0) fileRange.setNumberFormat('@');
+      fileRange.setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
     });
     SpreadsheetApp.flush();
   } finally {
@@ -127,27 +214,81 @@ function docDueColumnLetter_(index) {
 }
 
 function docDueReportFormulas_(lifecycle, webAppUrl) {
+  var archived = lifecycle === 'archived';
+  var extraColumns = archived ? 2 : 0;
   function column(name) {
     var letter = docDueColumnLetter_(DOCDUE_SCHEMA_.Documents.indexOf(name));
     return 'Documents!' + letter + '2:' + letter;
   }
-  var match = column('lifecycle') + '="' + lifecycle + '"';
-  function filter(expression) { return 'FILTER(' + expression + ',' + match + ')'; }
+  function filterCell(index) {
+    return '$' + docDueColumnLetter_(index + extraColumns) + '$2';
+  }
+  var allRows = 'ROW(' + column('id') + ')>0';
+  var startDateCol = column('startDate');
+  var endDateCol = column('endDate');
+  var branchLookup = 'ARRAYFORMULA(IFERROR(VLOOKUP(' + column('branchId') + ',Branches!A2:B,2,FALSE),""))';
+  function textMatch(cellRef, colName) {
+    return 'IF(TRIM(TO_TEXT(' + cellRef + '))="",' + allRows + ',ARRAYFORMULA(ISNUMBER(SEARCH(TRIM(TO_TEXT(' + cellRef + ')),TO_TEXT(' + column(colName) + ')))))';
+  }
+  function dateMatch(cellRef, colExpr) {
+    var needle = 'IF(AND(ISNUMBER(' + cellRef + '),' + cellRef + '>=10000),TEXT(' + cellRef + ',"yyyy-mm-dd"),TRIM(TO_TEXT(' + cellRef + ')))';
+    var haystack = 'ARRAYFORMULA(IF(ISNUMBER(' + colExpr + '),TEXT(' + colExpr + ',"yyyy-mm-dd"),TO_TEXT(' + colExpr + ')))';
+    return 'IF(TRIM(TO_TEXT(' + cellRef + '))="",' + allRows + ',ARRAYFORMULA(ISNUMBER(SEARCH(' + needle + ',' + haystack + '))))';
+  }
+  var yearCond = 'IF(TRIM(TO_TEXT($A$2))="",' + allRows + ',MAP(' + startDateCol + ',LAMBDA(d,IF(d="","",LET(y,IF(ISNUMBER(d),YEAR(d),VALUE(REGEXEXTRACT(TO_TEXT(d),"^[+-]?[0-9]+"))),IF(y<2400,TO_TEXT(y+543),"")))))=TO_TEXT(TRIM($A$2)))';
+  var branchCond = 'IF(TRIM(TO_TEXT($B$2))="",' + allRows + ',ARRAYFORMULA(ISNUMBER(SEARCH(TRIM(TO_TEXT($B$2)),' + branchLookup + '))))';
+  var normalizeBudget = function (text) {
+    return 'REGEXREPLACE(REGEXREPLACE(SUBSTITUTE(' + text + ',",",""),"(\\.[0-9]*[1-9])0+$","$1"),"\\.0+$","")';
+  };
+  var budgetCell = filterCell(7);
+  var budgetNeedle = normalizeBudget('TRIM(TO_TEXT(' + budgetCell + '))');
+  var budgetHaystack = 'ARRAYFORMULA(' + normalizeBudget('TO_TEXT(' + column('budget') + ')') + ')';
+  var budgetCond = 'IF(TRIM(TO_TEXT(' + budgetCell + '))="",' + allRows + ',ARRAYFORMULA(ISNUMBER(SEARCH(' + budgetNeedle + ',' + budgetHaystack + '))))';
+  var fileNamePattern = '"name":"((?:[^"\\\\]|\\\\.)*)"';
+  var fileNameJson = 'REGEXEXTRACT(TO_TEXT(' + column('attachment') + '),"' + fileNamePattern.replace(/"/g, '""') + '")';
+  // Attachment names cannot contain backslashes or control characters. JSON only escapes their quotes.
+  var fileName = 'IFERROR(SUBSTITUTE(' + fileNameJson + ',CHAR(92)&CHAR(34),CHAR(34)),"")';
+  var fileCell = filterCell(8);
+  var fileCond = 'IF(TRIM(TO_TEXT(' + fileCell + '))="",' + allRows + ',ARRAYFORMULA(ISNUMBER(SEARCH(TRIM(TO_TEXT(' + fileCell + ')),' + fileName + '))))';
+  var conditions = [
+    column('lifecycle') + '="' + lifecycle + '"',
+    yearCond,
+    branchCond,
+    textMatch('$C$2', 'documentType')
+  ];
+  if (archived) conditions.push(textMatch('$D$2', 'documentNumber'), textMatch('$E$2', 'companyName'));
+  conditions.push(
+    textMatch(filterCell(3), 'name'),
+    textMatch(filterCell(4), 'location'),
+    dateMatch(filterCell(5), startDateCol),
+    dateMatch(filterCell(6), endDateCol),
+    budgetCond,
+    fileCond
+  );
+  if (archived) conditions.push(textMatch('$L$2', 'closeNote'));
+  var condList = conditions.join(',');
+  function filter(expression) { return 'FILTER(' + expression + ',' + condList + ')'; }
   function report(expression) { return '=IFNA(' + expression + ',"")'; }
   function values(name) {
     var range = column(name);
     return report(filter('ARRAYFORMULA(IF(ISBLANK(' + range + '),"",' + range + '))'));
   }
-  var date = filter(column('startDate'));
+  var date = filter(startDateCol);
+  var fileLink = '"' + webAppUrl + '?attachment="&ENCODEURL(id)';
   var formulas = [
     report('MAP(' + date + ',LAMBDA(d,IF(d="","",LET(y,IF(ISNUMBER(d),YEAR(d),VALUE(REGEXEXTRACT(TO_TEXT(d),"^[+-]?[0-9]+"))),IF(y<2400,y+543,"")))))'),
-    report(filter('ARRAYFORMULA(VLOOKUP(' + column('branchId') + ',Branches!A2:B,2,FALSE))')),
-    values('documentType'), values('documentNumber'), values('companyName'), values('name'), values('location'),
-    values('startDate'), values('endDate'), values('budget'),
-    report('MAP(' + filter(column('id')) + ',' + filter(column('attachment')) +
-      ',LAMBDA(id,file,IF(file="","",HYPERLINK("' + webAppUrl + '?attachment="&ENCODEURL(id)))))')
+    report(filter(branchLookup)),
+    values('documentType')
   ];
-  if (lifecycle === 'archived') formulas.push(values('closeNote'));
+  if (archived) formulas.push(values('documentNumber'), values('companyName'));
+  formulas.push(values('name'), values('location'), values('startDate'), values('endDate'), values('budget'));
+  if (archived) {
+    formulas.push(report('MAP(' + filter(column('id')) + ',' + filter(column('attachment')) +
+      ',LAMBDA(id,file,IF(file="","",HYPERLINK(' + fileLink + '))))'), values('closeNote'));
+  } else {
+    formulas.push(report('MAP(' + filter(column('id')) + ',' + filter('ARRAYFORMULA(' + fileName + ')') +
+      ',LAMBDA(id,name,IF(name="","",HYPERLINK(' + fileLink + ',name))))'));
+  }
   return formulas;
 }
 

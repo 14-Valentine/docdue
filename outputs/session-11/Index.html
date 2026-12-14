@@ -1,0 +1,2633 @@
+<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DocDue</title><style>@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;450;500;550;600;650;700&display=swap');
+
+:root { font-family: 'Noto Sans Thai', Tahoma, sans-serif; color: #24354b; background: #f5f7fb; font-synthesis: none; font-weight: 400; font-size: 14px; line-height: 1.6; --navy: #183862; --blue: #3267b0; --muted: #7b879a; --line: #e9edf3; --green: #278570; --amber: #b77a1c; --red: #cb5c61; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+button, input, textarea, select { font: inherit; }
+button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
+button { cursor: pointer; }
+button { color: inherit; }
+button:disabled { opacity: .6; cursor: wait; }
+button:disabled[title] { cursor: not-allowed; }
+.connection-page { max-width: 560px; margin: 15vh auto; padding: 30px; text-align: center; }
+.connection-page .brand-icon { margin: auto; background: #183862; }
+.connection-page h2 { font-size: 19px; margin: 20px 0 12px; }
+.connection-page p { color: #71839c; margin: 0 0 24px; }
+.profile div { min-width: 0; }.profile small { overflow-wrap: anywhere; }
+button, a, input, select, textarea { outline-offset: 4px; }
+:focus-visible { outline: 3px solid #7eabe8; }
+button { transition: background .16s, border-color .16s, box-shadow .16s; }
+button svg { flex-shrink: 0; }
+input, select, textarea { min-width: 0; }
+input::placeholder, textarea::placeholder { color: #9ba4b3; }
+input, textarea { color: #24354b; }
+a { color: inherit; text-decoration: none; }
+h1, h2, h3, p { margin: 0; }
+h1, h2, h3 { font-weight: 600; }
+svg { vertical-align: middle; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+.app-shell { min-height: 100vh; }
+.sidebar { width: 232px; position: fixed; inset: 0 auto 0 0; background: #153253; color: #b6c4d7; z-index: 20; padding: 32px 20px 0; display: flex; flex-direction: column; }
+.brand { display: flex; align-items: center; gap: 11px; color: #fff; padding-left: 9px; font-size: 29px; letter-spacing: -.9px; font-weight: 650; line-height: 1.1; }
+.brand-icon { width: 38px; height: 42px; border-radius: 11px; background: #355777; display: grid; place-items: center; color: #d3e6ff; }
+.brand-light { font-weight: 400; color: #d2e2f5; }
+.brand small { display: block; color: #8da6c2; font-size: 8px; font-weight: 500; letter-spacing: 2.1px; margin-top: 7px; }
+.workspace-label { display: flex; justify-content: space-between; align-items: center; color: #7190b0; font-size: 9px; letter-spacing: 1.8px; padding: 0 10px; margin-top: 43px; }
+.workspace-label span { font-size: 10px; letter-spacing: 0; }
+.workspace { display: flex; align-items: center; gap: 10px; padding: 14px 9px 26px; border-bottom: 1px solid #2a4462; font-size: 12px; color: #d0dceb; }
+.workspace small { display: block; color: #7e9ab8; font-size: 10px; margin-top: 2px; }
+.workspace-icon { border: 1px solid #3c5571; border-radius: 8px; width: 32px; height: 34px; display: grid; place-items: center; }
+.nav-label { font-size: 10px; color: #7d98b6; padding: 25px 12px 11px; }
+nav { display: grid; gap: 8px; }
+.nav-item { width: 100%; border: 0; background: transparent; display: flex; align-items: center; text-align: left; gap: 11px; padding: 13px 12px; border-radius: 8px; font-size: 12px; min-height: 47px; color: #9fb5ce; }
+.nav-item:hover { background: #203f61; }
+.nav-item.active { background: #2a4c70; color: #fff; }
+.nav-active-dot { width: 5px; height: 5px; background: #7bb5f1; border-radius: 50%; margin-left: auto; }
+.nav-count { margin-left: auto; font-size: 10px; background: #294767; color: #a4bbd5; border-radius: 5px; padding: 1px 6px; }
+.sidebar-bottom { margin-top: auto; padding-top: 35px; }
+.sidebar-note { position: relative; background: #1b3b5c; border: 1px solid #2a4a6b; border-radius: 11px; padding: 18px 16px 16px; }
+.sidebar-note-icon { display: block; color: #8db3df; margin-bottom: 11px; }
+.sidebar-note strong { display: block; color: #dbe7f6; font-size: 12px; font-weight: 500; }
+.sidebar-note p { margin-top: 7px; font-size: 11px; color: #839fbf; line-height: 1.9; }
+.sidebar-note-line { display: block; width: 35px; height: 2px; background: #6a9dce; margin-top: 17px; }
+.help-button { display: flex; align-items: center; gap: 9px; width: 100%; padding: 24px 9px 22px; background: none; border: 0; color: #9ab1cb; font-size: 11px; }
+.help-button svg:last-child { margin-left: auto; }
+.help-button:hover { color: #fff; }
+.profile { display: flex; align-items: center; gap: 9px; border-top: 1px solid #2b4563; padding: 19px 4px 23px; color: #d6e1ee; font-size: 11px; }
+.profile small { display: block; font-size: 9px; color: #7c99b9; margin-top: 3px; }
+.avatar { width: 34px; height: 34px; border-radius: 50%; background: #e3edf8; color: #45688c; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; font-family: inherit; font-weight: 600; }
+.profile .avatar { background: #385674; color: #d0e4f9; }
+.profile-dot { width: 6px; height: 6px; border-radius: 50%; background: #75b6a0; margin-left: auto; }
+.main-shell { margin-left: 232px; }
+.topbar { height: 74px; background: #fff; border-bottom: 1px solid var(--line); padding: 0 38px; display: flex; align-items: center; justify-content: space-between; }
+.breadcrumbs { display: flex; align-items: center; gap: 15px; font-size: 11px; color: #a7afbd; }
+.breadcrumbs strong { color: #56677d; font-weight: 500; }
+.topbar-right { display: flex; align-items: center; gap: 20px; }
+.prototype-pill { display: inline-flex; align-items: center; gap: 7px; font-size: 10px; color: #658087; }
+.prototype-pill > span { height: 5px; width: 5px; background: #7fa69d; border-radius: 50%; }
+.topbar-divider { width: 1px; height: 22px; background: var(--line); }
+.small-avatar { width: 31px; height: 31px; font-size: 11px; }
+main { max-width: 1570px; margin: auto; padding: 25px 38px 0; }
+.demo-banner { background: #edf2f9; border: 1px solid #e1e9f4; color: #6a7d98; border-radius: 7px; padding: 9px 13px; display: flex; align-items: center; justify-content: space-between; font-size: 10px; gap: 12px; }
+.demo-banner > div { display: flex; align-items: center; gap: 8px; }
+.demo-banner strong { font-weight: 550; color: #536d91; }
+.demo-banner button { display: flex; align-items: center; gap: 5px; font-size: 10px; border: 0; padding: 2px 0; background: none; color: #647c9c; white-space: nowrap; }
+.demo-banner button:hover { color: var(--navy); }
+.page-heading { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 32px 0 30px; }
+.eyebrow { font-size: 9px; letter-spacing: 1.9px; font-weight: 600; color: #8496ad; }
+h1 { font-size: 27px; letter-spacing: -.8px; color: #213a5b; margin: 7px 0 6px; line-height: 1.5; }
+.page-heading p { color: #8792a3; font-size: 11px; }
+.button { border-radius: 7px; border: 1px solid transparent; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 16px; min-height: 41px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+.button.primary { background: var(--navy); color: #fff; box-shadow: 0 4px 9px #18386214; }
+.button.primary:hover { background: #244a7c; }
+.button.secondary { background: #fff; color: #627188; border-color: #e1e7ef; }
+.button.secondary:hover, .button.secondary.is-active { background: #f0f5fb; border-color: #c9d9ed; }
+.button.small { min-height: 37px; padding: 7px 12px; }
+.add-button { margin-top: 4px; }
+.section-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; }
+.section-heading-inline { display: flex; align-items: center; gap: 10px; }
+.section-heading-inline h2 { font-size: 13px; color: #425570; }
+.section-line { height: 15px; width: 3px; border-radius: 2px; background: #557aa6; }
+.tiny-label { font-size: 9px; color: #93a0b2; background: #eaf0f6; padding: 2px 7px; border-radius: 4px; }
+.branch-filter { display: flex; align-items: center; gap: 8px; border: 1px solid #e0e6ee; background: #fff; border-radius: 6px; padding: 6px 10px; color: #7a899c; font-size: 11px; }
+.branch-filter select { color: #586b82; border: none; background: transparent; appearance: none; padding: 2px 0; cursor: pointer; min-width: 64px; }
+.branch-filter > svg:last-child { pointer-events: none; }
+.stats-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-bottom: 23px; }
+.stat-card { border: 1px solid #e6ebf2; background: #fff; border-radius: 10px; padding: 18px 19px 15px; text-align: left; min-width: 0; box-shadow: 0 2px 4px #22395802; }
+.stat-card:hover { border-color: #b5c9e4; box-shadow: 0 5px 18px #1838620a; }
+.stat-card.red { border-color: #efdfe1; background: #fffdfd; }
+.stat-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; color: #748297; font-size: 11px; }
+.stat-icon { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; flex-shrink: 0; }
+.stat-icon.blue { background: #eef3fb; color: #5c81b2; }
+.stat-icon.green { background: #edf7f4; color: #3c9984; }
+.stat-icon.amber { background: #fcf5e9; color: #c59950; }
+.stat-icon.red { background: #fdf0f0; color: #d77c7f; }
+.stat-value { display: flex; align-items: baseline; gap: 9px; margin-top: 3px; font-size: 37px; letter-spacing: -1.4px; font-weight: 550; line-height: 1.4; color: #263f60; font-variant-numeric: tabular-nums; }
+.stat-value > span { font-size: 10px; font-weight: 400; letter-spacing: 0; color: #a4adbb; }
+.stat-value > svg { margin-left: auto; align-self: center; color: #bdc8d6; }
+.stat-card.red .stat-value { color: #bd6067; }
+.stat-card.amber .stat-value { color: #ac8140; }
+.stat-card.green .stat-value { color: #3a8a78; }
+.stat-caption { border-top: 1px solid #f0f2f6; padding-top: 12px; margin-top: 9px; color: #98a2b1; font-size: 9px; display: flex; align-items: center; gap: 6px; }
+.caption-dot { width: 4px; height: 4px; border-radius: 50%; background: #8da3c0; }
+.caption-dot.green { background: #8fc4b5; }.caption-dot.amber { background: #e0b66c; }.caption-dot.red { background: #dc9d9e; }
+.insights-grid { display: grid; grid-template-columns: 1.1fr 1fr; gap: 21px; margin-bottom: 20px; }
+.panel { background: #fff; border: 1px solid #e5eaf2; border-radius: 10px; overflow: hidden; }
+.panel-heading { display: flex; justify-content: space-between; align-items: center; padding: 21px 23px 17px; gap: 12px; }
+.panel-heading h2 { font-size: 13px; color: #3a4e6a; }
+.panel-heading p { font-size: 10px; color: #98a3b3; margin-top: 4px; }
+.soft-icon { color: #9badc3; width: 34px; height: 34px; background: #f4f7fb; border-radius: 8px; display: grid; place-items: center; flex-shrink: 0; }
+.soft-icon.amber { color: #c6a165; background: #fdf8ef; }
+.bar-chart { display: grid; gap: 13px; padding: 3px 24px 16px; }
+.bar-label { display: flex; align-items: center; justify-content: space-between; font-size: 10px; color: #748298; margin-bottom: 6px; }
+.bar-label strong { color: #60728a; font-size: 11px; font-weight: 500; }
+.bar-label small { font-weight: 400; color: #a5aebb; font-size: 9px; }
+.bar-track { height: 7px; border-radius: 3px; background: #f4f6f9; overflow: hidden; }
+.bar-stack { display: flex; width: var(--bar-scale); height: 100%; gap: 2px; }
+.bar-segment { height: 100%; }
+.bar-segment.green { background: #7db7a7; }.bar-segment.amber { background: #e3bd7a; }.bar-segment.red { background: #dba0a4; }
+.bar-segment[style*="0 1 0%"] { display: none; }
+.chart-legend { display: flex; gap: 18px; border-top: 1px solid #f0f2f6; padding: 12px 24px 14px; color: #94a0b1; font-size: 9px; }
+.chart-legend > span { display: flex; align-items: center; gap: 6px; }
+.chart-legend i { height: 6px; width: 6px; border-radius: 2px; }
+.chart-legend i.green { background: #7db7a7; }.chart-legend i.amber { background: #e3bd7a; }.chart-legend i.red { background: #dba0a4; }
+.number-pill { font-size: 9px; padding: 1px 6px; color: #bc8a49; background: #faf2e6; margin-left: 6px; border-radius: 4px; font-weight: 500; }
+.urgent-list { padding: 0 23px; min-height: 199px; }
+.urgent-item { display: flex; align-items: center; gap: 12px; background: none; border: none; border-bottom: 1px solid #f0f2f6; padding: 11px 0; width: 100%; text-align: left; }
+.urgent-item:last-child { border-bottom: none; }
+.urgent-item:hover .urgent-detail > strong { color: #356bb1; }
+.urgent-date { width: 39px; height: 44px; border-radius: 7px; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.3; flex-shrink: 0; }
+.urgent-date.red { background: #fcf0f1; color: #cb858b; }.urgent-date.amber { background: #fbf4e9; color: #bb985e; }
+.urgent-date strong { font-size: 18px; font-weight: 500; }.urgent-date small { font-size: 8px; }
+.urgent-detail { min-width: 0; flex: 1; }
+.urgent-detail > strong { display: block; color: #53657d; font-size: 11px; font-weight: 500; }
+.urgent-detail > small { display: flex; align-items: center; gap: 7px; color: #97a1b0; font-size: 9px; margin-top: 3px; }
+.urgent-detail small > span:not(.remaining) { color: #d2d8e0; }
+.urgent-item > svg { color: #b5c0cf; }
+.urgent-link { border-top: 1px solid #f0f2f6 !important; padding: 12px 23px 14px !important; width: 100%; justify-content: center; }
+.text-button { border: none; display: inline-flex; align-items: center; gap: 7px; background: none; color: #5e7fa8; font-size: 10px; padding: 0; white-space: nowrap; }
+.text-button:hover { color: #1e4d87; }
+.urgent-empty { min-height: 196px; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 10px; color: #87a99f; font-size: 11px; }
+.schedule-strip { display: flex; align-items: center; gap: 12px; background: #edf2f8; border: 1px solid #e4ebf4; border-radius: 8px; padding: 15px 20px; margin-bottom: 24px; }
+.schedule-icon { width: 36px; height: 36px; border-radius: 8px; background: #e0e8f3; color: #7892b3; display: grid; place-items: center; flex-shrink: 0; }
+.schedule-strip strong { font-size: 11px; font-weight: 500; color: #607899; }
+.schedule-strip p { font-size: 9px; color: #94a4bb; margin-top: 2px; }
+.schedule-status { margin-left: auto; color: #8c9bb0; white-space: nowrap; font-size: 9px; display: flex; align-items: center; gap: 6px; }
+.schedule-status > span { width: 4px; height: 4px; border-radius: 50%; background: #a9b8cc; }
+.count-bubble { display: inline-flex; align-items: center; justify-content: center; padding: 1px 6px; border-radius: 4px; background: #edf3fa; font-size: 9px; }
+.records-panel .panel-heading { padding-top: 20px; padding-bottom: 20px; }
+.table-wrap { width: 100%; overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; text-align: left; font-size: 10px; }
+thead { background: #f8fafc; color: #8b98a9; }
+th { font-weight: 400; padding: 12px 12px; border-top: 1px solid #edf1f6; border-bottom: 1px solid #edf1f6; white-space: nowrap; }
+th:first-child, td:first-child { padding-left: 23px; }
+th:last-child, td:last-child { padding-right: 19px; }
+td { border-bottom: 1px solid #f0f3f7; padding: 15px 12px; color: #75849a; }
+tbody tr:last-child td { border-bottom: 0; }
+tbody tr:hover { background: #fcfdff; }
+.row-number { color: #aab4c2; font-size: 10px; font-variant-numeric: tabular-nums; }
+.document-cell { display: flex; align-items: center; gap: 10px; min-width: 180px; }
+.document-icon { width: 33px; height: 36px; border: 1px solid #e8edf4; background: #f7f9fc; color: #8c9fb8; border-radius: 7px; display: grid; place-items: center; flex-shrink: 0; }
+.document-cell strong { display: block; color: #4e617c; font-size: 10px; font-weight: 500; }
+.document-cell small { display: block; font-size: 9px; color: #a0aab8; margin-top: 3px; }
+.table-text { min-width: 145px; max-width: 220px; color: #6f8199; overflow-wrap: anywhere; }
+.branch-label { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; color: #8593a6; font-size: 9px; }
+.branch-label svg { color: #b1bdce; }
+.date-cell { white-space: nowrap; font-size: 9px; color: #8592a5; font-variant-numeric: tabular-nums; }
+.date-cell > .remaining { display: block; font-size: 8px; margin-top: 3px; }
+.remaining.red { color: #c77f84; }.remaining.amber { color: #b38f57; }.remaining.green { color: #86a49c; }
+.badge { display: inline-flex; align-items: center; gap: 5px; padding: 4px 7px; border-radius: 5px; font-size: 9px; white-space: nowrap; }
+.badge.green { color: #528f80; background: #eef7f3; }.badge.amber { color: #b68c47; background: #fcf6e9; }.badge.red { color: #cb8187; background: #fcf0f1; }
+.status-dot { width: 4px; height: 4px; background: currentColor; border-radius: 50%; }
+.reminder-text { display: flex; align-items: center; gap: 5px; font-size: 9px; color: #95a2b4; white-space: nowrap; }
+.reminder-text > svg { color: #9bb7a9; }
+.icon-button { display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 6px; padding: 7px; background: transparent; color: #94a2b6; flex-shrink: 0; }
+.icon-button:hover { background: #edf2f9; color: #38669e; }
+.edit-button { padding: 6px; }
+.table-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 23px; border-top: 1px solid #edf1f6; font-size: 9px; color: #a2adbc; }
+.page-footer { display: flex; justify-content: space-between; color: #a8b2bf; font-size: 9px; padding: 26px 0 24px; }
+.page-footer span > span { margin: 0 5px; color: #c6cdd7; }
+.records-filters { display: flex; align-items: center; gap: 10px; padding: 20px 23px; }
+.search-box { display: flex; align-items: center; gap: 9px; border: 1px solid #e5eaf1; border-radius: 7px; padding: 9px 12px; color: #9eacbd; flex: 1; }
+.search-box input { border: 0; background: none; width: 100%; font-size: 11px; padding: 1px 0; outline-offset: 5px; }
+.status-filter select, .sort-select select { padding: 10px 9px; font-size: 10px; color: #7c8b9e; border: 1px solid #e5eaf1; background: #fff; border-radius: 7px; cursor: pointer; }
+.sort-select select { border: 0; padding-right: 0; }
+.filter-button { font-size: 10px; padding: 8px 10px; min-height: 38px; }
+.filter-dot { width: 5px; height: 5px; border-radius: 50%; background: #537db3; }
+.date-filters { display: flex; align-items: center; gap: 15px; padding: 0 23px 17px; color: #8995a7; font-size: 11px; flex-wrap: wrap; }
+.date-filters label { display: flex; align-items: center; gap: 8px; }
+.date-filters input { padding: 5px 8px; border: 1px solid #e2e8f0; border-radius: 5px; font-size: 11px; }
+.filter-summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 23px 16px; font-size: 10px; color: #8292a8; }
+.empty-state { display: flex; align-items: center; justify-content: center; flex-direction: column; min-height: 250px; gap: 10px; color: #a6b3c3; padding: 30px; }
+.empty-state h3 { color: #71849e; font-size: 14px; }.empty-state p { font-size: 11px; }
+.mobile-records, .menu-button, .sidebar-scrim { display: none; }
+dialog { color: #31435c; border: 1px solid #e2e8f0; padding: 0; border-radius: 15px; box-shadow: 0 25px 100px #102d5340; max-height: calc(100dvh - 48px); width: min(580px, calc(100vw - 32px)); overflow: auto; background: #fff; }
+dialog::backdrop { background: #0d244552; backdrop-filter: blur(3px); }
+.record-dialog form { display: flex; flex-direction: column; }
+.dialog-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 15px; padding: 24px 27px 21px; border-bottom: 1px solid #eaf0f6; background: #fff; }
+.dialog-header h2 { font-size: 22px; color: #264365; margin-top: 4px; }
+.dialog-header p { font-size: 11px; color: #8c9bb0; margin-top: 4px; }
+.dialog-header .icon-button { margin: -3px -5px 0 0; }
+.dialog-body { padding: 22px 27px; }
+.notice { display: flex; align-items: flex-start; gap: 8px; color: #7d91ad; background: #f1f5fb; padding: 10px 12px; border-radius: 7px; font-size: 10px; line-height: 1.7; }
+.notice > svg { flex-shrink: 0; margin-top: 1px; }
+.form-section-title { display: flex; align-items: center; gap: 9px; margin: 24px 0 16px; }
+.form-section-title > span { font-size: 9px; color: #82a0c4; background: #edf3fa; border-radius: 4px; padding: 1px 5px; }
+.form-section-title h3 { font-size: 12px; color: #4b6280; }
+.field { display: block; font-size: 11px; color: #71839c; margin-bottom: 15px; }
+.field > span { color: #ce8f8f; }
+.field input, .field select, .field textarea { display: block; width: 100%; margin-top: 7px; background: #fff; border: 1px solid #dfe6ef; border-radius: 7px; padding: 10px 11px; font-size: 12px; }
+.field textarea { resize: vertical; min-height: 70px; }
+.field select { color: #4c6483; }
+.field input:focus, .field select:focus, .field textarea:focus { border-color: #7da0ce; }
+.field small { display: block; color: #a2adbb; font-size: 9px; margin-top: 4px; }
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.notification-toggle { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px; background: #f6faf8; border: 1px solid #e4efe9; border-radius: 8px; margin-bottom: 18px; }
+.toggle-description { display: flex; align-items: center; gap: 10px; }
+.toggle-description strong { font-size: 11px; color: #5f8271; font-weight: 500; }
+.toggle-description p { color: #95aa9f; font-size: 9px; margin-top: 2px; }
+.line-mark { width: 31px; height: 31px; border-radius: 9px; background: #e3f2e8; color: #579d72; display: grid; place-items: center; font-size: 16px; font-weight: 700; }
+.switch { width: 36px; height: 21px; border: 0; border-radius: 20px; background: #d4dde7; padding: 3px; display: flex; align-items: center; flex-shrink: 0; }
+.switch span { height: 15px; width: 15px; background: #fff; border-radius: 50%; box-shadow: 0 1px 3px #20344d20; }
+.switch.on { background: #70a48a; justify-content: flex-end; }
+fieldset { padding: 0; border: 0; min-width: 0; margin: 0 0 19px; }
+legend { color: #71839c; font-size: 11px; padding: 0; margin-bottom: 9px; }
+legend small { font-size: 9px; margin-left: 6px; color: #a8b3c2; }
+.day-options { display: flex; gap: 7px; flex-wrap: wrap; }
+.day-chip { background: #fff; border: 1px solid #e3e9f1; border-radius: 6px; display: flex; align-items: center; justify-content: center; gap: 5px; min-height: 33px; padding: 6px 11px; color: #92a0b2; font-size: 10px; }
+.day-chip.selected { color: #5277a4; border-color: #a7bfdc; background: #f0f5fb; }
+.day-chip:hover { border-color: #7c9fc9; }
+.custom-day { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.custom-day input { border: 1px solid #e2e8f1; border-radius: 6px; padding: 8px 11px; font-size: 11px; flex: 1; width: 0; }
+.recipient-options { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.recipient-option { display: flex; align-items: center; gap: 8px; border: 1px solid #e4eaf2; border-radius: 7px; padding: 10px; cursor: pointer; font-size: 11px; color: #7587a1; }
+.recipient-option.selected { border-color: #adc4df; background: #f8fafd; }
+.recipient-option input { accent-color: #466f9f; width: 13px; height: 13px; margin: 0; }
+.recipient-option .avatar { width: 29px; height: 29px; font-size: 10px; }
+.recipient-option small { display: block; color: #9daabc; font-size: 8px; }
+.person-1 { background: #f0eafb; color: #9786b9; }
+.message-preview { display: flex; align-items: flex-start; gap: 9px; background: #f7f9fc; padding: 12px; border-radius: 7px; color: #7d91ad; font-size: 10px; }
+.message-preview > svg { flex-shrink: 0; margin-top: 2px; color: #97acc6; }
+.message-preview small { display: block; font-size: 9px; color: #a5b0c0; margin-top: 4px; }
+.dialog-footer { display: flex; justify-content: flex-end; gap: 10px; padding: 17px 27px; border-top: 1px solid #eaf0f6; background: #fff; position: sticky; bottom: 0; }
+.form-error { display: flex; align-items: flex-start; gap: 8px; margin-top: 14px; background: #fff2f2; color: #b9656b; border-radius: 6px; padding: 10px; font-size: 11px; }
+.form-error > svg { flex-shrink: 0; margin-top: 1px; }
+.record-footer { display: block; }.record-footer .form-error { margin: 0 0 12px; }.footer-actions { display: flex; justify-content: flex-end; gap: 10px; }
+.confirm-scrim { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 20px; background: #10274570; }
+.confirm-dialog { width: min(430px, 100%); padding: 24px; background: #fff; border: 1px solid #e5ebf2; border-radius: 12px; box-shadow: 0 18px 55px #10274530; }
+.confirm-dialog h2 { color: #264365; font-size: 18px; margin-bottom: 9px; }.confirm-dialog p { color: #71839c; font-size: 12px; line-height: 1.8; margin-bottom: 18px; }.confirm-dialog .form-error { margin-bottom: 16px; }
+.close-record-button { color: #b76f74; }.close-record-button:hover { background: #fff1f1; }
+.record-actions { white-space: nowrap; }.action-link { display: inline-flex; align-items: center; gap: 4px; margin: 0 5px; font-size: 10px; }
+.record-card-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 12px; padding-top: 9px; border-top: 1px solid #edf1f6; }.record-card-actions .text-button { display: inline-flex; align-items: center; gap: 4px; }
+.history-dialog { width: min(620px, calc(100vw - 32px)); }.history-list { display: grid; gap: 9px; }.history-item { padding: 13px 14px; border: 1px solid #e9eef5; border-radius: 8px; background: #fbfcfe; }.history-item > div { display: flex; justify-content: space-between; align-items: center; gap: 10px; color: #536b89; font-size: 12px; }.history-item p { margin-top: 6px; color: #8595aa; font-size: 11px; }.history-item small { display: block; margin-top: 5px; color: #9aa8b9; font-size: 10px; }.history-lifecycle { flex-shrink: 0; padding: 3px 7px; border-radius: 20px; background: #edf3f9; color: #7187a1; font-size: 9px; }.history-audit-heading { margin: 20px 0 8px; color: #617793; font-size: 12px; }.history-audit { display: grid; gap: 7px; padding: 0; list-style: none; }.history-audit li { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-top: 1px solid #edf1f5; color: #7d90a9; font-size: 10px; }.history-audit li span { text-align: right; color: #a0acbb; }
+.muted { color: #a0acbc; }.toggle-hint { font-size: 10px; line-height: 1.9; }
+.toast { position: fixed; bottom: 24px; left: calc(50% + 116px); transform: translateX(-50%); background: #fff; box-shadow: 0 7px 35px #1c3a6522; border: 1px solid #e0ece5; border-radius: 10px; padding: 14px 16px; display: flex; align-items: center; gap: 11px; z-index: 40; color: #588b77; min-width: 295px; }
+.toast > span { font-size: 12px; flex: 1; }.toast small { display: block; font-size: 9px; color: #9dada5; margin-top: 3px; }
+.help-dialog { width: min(510px, calc(100vw - 32px)); }
+.recipient-dialog { width: min(760px, calc(100vw - 32px)); }
+.notice.warning { background: #fff8e8; color: #9b8250; }
+.notice strong { display: block; color: #536d91; font-size: 11px; }
+.notice p { margin-top: 3px; }
+.recipient-list-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 23px 0 12px; }
+.recipient-id-help { margin-top: 9px; color: #929fb1; font-size: 10px; line-height: 1.8; }
+.recipient-list-heading h3 { color: #4b6280; font-size: 13px; }
+.recipient-list-heading small { color: #9aa8b9; display: block; font-size: 10px; margin-top: 3px; }
+.recipient-settings-list { display: grid; gap: 9px; }
+.recipient-settings-card { display: flex; align-items: center; gap: 12px; border: 1px solid #e6ebf2; border-radius: 9px; padding: 12px; background: #fff; }
+.recipient-settings-card.inactive { background: #fafbfd; opacity: .8; }
+.recipient-settings-info { flex: 1; min-width: 0; }
+.recipient-settings-info > strong { color: #526a89; font-size: 12px; }
+.recipient-settings-info > small { display: block; color: #9aa8b9; font-size: 10px; margin-top: 4px; }
+.recipient-settings-actions { display: flex; gap: 7px; flex-shrink: 0; }
+.recipient-settings-actions .button { min-height: 34px; padding: 5px 9px; font-size: 10px; }
+.recipient-test-notice { display: flex; align-items: flex-start; gap: 5px; margin-top: 7px; font-size: 10px; line-height: 1.6; }
+.recipient-test-notice.success { color: #568c73; }
+.recipient-test-notice.error { color: #b9656b; }
+.recipient-empty { padding: 18px 5px; font-size: 11px; }
+.recipient-editor { margin: 12px 0 16px; padding: 16px; border: 1px solid #dfe8f2; border-radius: 9px; background: #fafcff; }
+.recipient-editor-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.recipient-editor-heading strong { color: #526a89; font-size: 12px; }
+.recipient-editor-heading p { color: #9aa8b9; font-size: 10px; margin-top: 4px; }
+.recipient-editor .field small { font-weight: 400; }
+.recipient-active { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; color: #71839c; font-size: 11px; }
+.recipient-active input { accent-color: #466f9f; }
+.recipient-editor .footer-actions { margin-top: 14px; }
+.recipient-editor .form-error { margin-top: 8px; }
+.recipient-dialog .confirm-scrim { border-radius: 15px; }
+@media (max-width: 720px) {
+  .recipient-settings-card { align-items: flex-start; flex-wrap: wrap; gap: 9px; }
+  .recipient-settings-info { flex-basis: calc(100% - 45px); }
+  .recipient-settings-actions { width: 100%; justify-content: flex-end; }
+  .recipient-settings-actions .button { flex: 1; }
+  .recipient-dialog .dialog-body { padding: 17px 16px; }
+  .recipient-editor { padding: 13px; }
+  .recipient-editor .footer-actions { flex-direction: column-reverse; }
+  .recipient-editor .footer-actions .button { width: 100%; }
+}
+.help-dialog .dialog-body > p { font-size: 12px; color: #7a8da5; line-height: 1.9; }
+.help-feature { display: flex; gap: 14px; border-top: 1px solid #edf1f5; padding-top: 18px; margin-top: 18px; }
+.help-feature > svg { color: #8ca7c6; flex-shrink: 0; }
+.help-feature strong { font-size: 12px; font-weight: 500; color: #576f8e; }
+.help-feature p { font-size: 11px; line-height: 1.9; color: #8d9db3; margin-top: 4px; }
+
+/* Keep Thai supporting text readable on the desktop as well as small screens. */
+.demo-banner, .demo-banner button { font-size: 11px; }
+.page-heading p, .stat-top, .schedule-strip strong { font-size: 13px; }
+.panel-heading h2, .section-heading-inline h2 { font-size: 15px; }
+.panel-heading p, .bar-label, .urgent-detail > strong, .branch-filter, .text-button { font-size: 12px; }
+.stat-caption, .chart-legend, .urgent-detail > small, .schedule-strip p, .schedule-status { font-size: 11px; }
+.document-cell strong, .date-cell, .branch-label, .reminder-text, .badge, th { font-size: 12px; }
+.document-cell small, .date-cell > .remaining, .table-footer { font-size: 11px; }
+.document-cell { max-width: 310px; }.document-cell > div { min-width: 0; overflow-wrap: anywhere; }
+.search-box input, .status-filter select, .sort-select select, .filter-button, .filter-summary { font-size: 12px; }
+.field, legend, .day-chip, .recipient-option, .message-preview, .notice, .toggle-description strong { font-size: 12px; }
+.toggle-description p, .recipient-option small, .message-preview small { font-size: 10px; }
+.page-footer { font-size: 10px; }
+
+@media (min-width: 1550px) {
+  :root { font-size: 15px; }
+  main { padding-top: 30px; padding-left: 48px; padding-right: 48px; }
+  .page-heading { padding: 38px 0 34px; } h1 { font-size: 30px; }
+  .stat-card { padding: 22px 24px 19px; }.stat-value { font-size: 42px; }.stat-top { font-size: 13px; }.stat-caption { font-size: 11px; }
+  .panel-heading h2 { font-size: 15px; }.panel-heading p { font-size: 12px; }
+  .bar-label { font-size: 12px; }.bar-chart { gap: 16px; padding-top: 10px; padding-bottom: 22px; }.bar-track { height: 9px; }
+  .urgent-list { min-height: 237px; }.urgent-item { padding: 16px 0; }.urgent-detail > strong { font-size: 13px; }.urgent-detail > small { font-size: 11px; }
+  .urgent-empty { min-height: 232px; }.document-cell strong { font-size: 12px; }.document-cell small, .date-cell, .branch-label, .reminder-text, .badge { font-size: 11px; }
+  td { padding-top: 18px; padding-bottom: 18px; }.document-cell { min-width: 210px; }.document-cell small { max-width: 270px; overflow-wrap: anywhere; }
+  th { font-size: 11px; }.table-footer, .page-footer { font-size: 10px; }.schedule-strip strong { font-size: 13px; }.schedule-strip p { font-size: 11px; }
+}
+@media (max-width: 1200px) {
+  .sidebar { width: 208px; padding-left: 14px; padding-right: 14px; }.main-shell { margin-left: 208px; }
+  .topbar { padding: 0 25px; }main { padding-left: 25px; padding-right: 25px; }
+  .stats-grid { gap: 11px; }.stat-card { padding: 15px 13px; }.stat-top { font-size: 10px; }.stat-icon { width: 29px; height: 29px; }.stat-value { font-size: 32px; }
+  .insights-grid { gap: 15px; }.panel-heading { padding: 18px 18px 14px; }.bar-chart { padding-left: 18px; padding-right: 18px; }.urgent-list { padding: 0 18px; }
+  .table-wrap table { min-width: 830px; }.schedule-status { display: none; }
+  .records-filters { flex-wrap: wrap; }.search-box { min-width: 210px; }.sort-select { margin-left: auto; }
+  .toast { left: calc(50% + 104px); }
+}
+@media (max-width: 950px) {
+  .sidebar { width: 190px; }.main-shell { margin-left: 190px; }.nav-item { font-size: 11px; gap: 8px; }.brand { font-size: 27px; }.brand-icon { width: 32px; }
+  main { padding: 22px 22px 0; }.topbar { padding: 0 22px; height: 65px; }
+  .page-heading { padding: 26px 0; }h1 { font-size: 23px; }.page-heading p { font-size: 10px; }.eyebrow { font-size: 8px; }
+  .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; }.stat-card { padding: 17px 19px; }.stat-top { font-size: 12px; }.stat-value { font-size: 37px; }
+  .insights-grid { grid-template-columns: 1fr; }.bar-chart { gap: 14px; }.bar-track { height: 8px; }.urgent-list { min-height: auto; }.urgent-item { padding: 13px 0; }
+  .urgent-empty { min-height: 160px; }.schedule-strip { padding: 13px; }.schedule-strip p { font-size: 9px; }
+  .toast { left: calc(50% + 95px); }.table-footer { flex-wrap: wrap; }.demo-description { font-size: 9px; }
+  .page-footer { gap: 10px; font-size: 8px; }
+}
+@media (max-width: 720px) {
+  .sidebar { transform: translateX(-100%); width: 232px; transition: transform .18s ease; padding: 27px 20px 0; }.sidebar.open { transform: translateX(0); }
+  .sidebar-scrim { display: block; position: fixed; inset: 0; background: #10274565; border: 0; z-index: 19; }
+  .main-shell { margin-left: 0; }.topbar { height: 63px; padding: 0 18px; }.menu-button { display: inline-flex; margin-left: -6px; }
+  .breadcrumbs { gap: 8px; font-size: 10px; }.breadcrumb-home { display: none; }.breadcrumbs > svg { display: none; }.topbar-right { gap: 12px; }.prototype-pill { font-size: 9px; }.topbar-divider { display: none; }
+  main { padding: 16px 18px 0; }.demo-banner { padding: 8px 10px; font-size: 9px; gap: 6px; align-items: flex-start; }.demo-banner > div { align-items: flex-start; gap: 6px; }.demo-banner > div > svg { flex-shrink: 0; margin-top: 2px; }.demo-banner strong { font-size: 9px; }.demo-description { display: block; font-size: 8px; line-height: 1.7; }.demo-banner button { font-size: 8px; padding-top: 1px; flex-shrink: 0; }
+  .page-heading { align-items: flex-start; padding: 24px 0 21px; flex-wrap: wrap; gap: 15px; }h1 { font-size: 24px; letter-spacing: -.7px; }.page-heading p { font-size: 10px; line-height: 1.9; }.eyebrow { font-size: 8px; letter-spacing: 1.4px; }
+  .add-button { margin-top: 0; width: 100%; min-height: 43px; font-size: 12px; }
+  .section-toolbar { margin-bottom: 12px; }.section-heading-inline { gap: 8px; }.section-heading-inline h2 { font-size: 12px; }.tiny-label { display: none; }.branch-filter { padding: 5px 8px; gap: 7px; font-size: 10px; }.branch-filter select { min-width: 60px; }
+  .stats-grid { gap: 11px; margin-bottom: 17px; }.stat-card { padding: 14px 13px 12px; border-radius: 9px; }.stat-top { font-size: 10px; }.stat-icon { width: 29px; height: 29px; border-radius: 7px; }.stat-icon > svg { width: 17px; height: 17px; }.stat-value { font-size: 34px; gap: 6px; margin-top: 4px; }.stat-value > span { font-size: 9px; }.stat-value > svg { width: 15px; }.stat-caption { font-size: 8px; gap: 5px; padding-top: 10px; margin-top: 8px; }
+  .insights-grid { gap: 15px; margin-bottom: 16px; }.panel-heading { padding: 17px 18px 13px; }.panel-heading h2 { font-size: 13px; }.panel-heading p { font-size: 10px; }
+  .bar-chart { padding: 7px 18px 18px; gap: 15px; }.bar-label { font-size: 11px; }.chart-legend { padding: 13px 18px; font-size: 9px; }.urgent-list { padding: 0 18px; }.urgent-detail > strong { font-size: 12px; }.urgent-detail > small { font-size: 10px; }.urgent-date { width: 40px; height: 44px; }.urgent-link { font-size: 11px; }
+  .schedule-strip { align-items: flex-start; padding: 13px; gap: 9px; margin-bottom: 18px; }.schedule-icon { height: 32px; width: 32px; }.schedule-strip strong { font-size: 10px; }.schedule-strip p { font-size: 8px; line-height: 1.9; }
+  .table-wrap { display: none; }.mobile-records { display: grid; gap: 0; }.record-card { padding: 15px 18px; border-top: 1px solid #edf1f6; }
+  .record-card-top { display: flex; align-items: center; gap: 9px; margin-bottom: 7px; }.record-card-top .icon-button { margin-left: auto; margin-right: -6px; }.record-card .badge { font-size: 9px; }
+  .record-card h3 { font-size: 13px; color: #4b6382; overflow-wrap: anywhere; }.record-card > p { font-size: 10px; color: #96a5b9; margin-top: 4px; overflow-wrap: anywhere; }.record-card-meta { color: #8799af !important; }
+  .record-card-info { display: flex; justify-content: space-between; align-items: center; margin-top: 13px; gap: 8px; }.record-card-info > span:first-child { display: inline-flex; align-items: center; gap: 5px; color: #8a9bb2; font-size: 10px; }.record-card-info > .remaining { font-size: 10px; }
+  .record-card-date { display: flex; align-items: center; gap: 6px; font-size: 10px; color: #8e9eb3; margin-top: 8px; font-variant-numeric: tabular-nums; }.record-card-reminder { display: flex; align-items: flex-start; gap: 6px; font-size: 9px; color: #a1afc1; margin-top: 6px; }.record-card-reminder svg { margin-top: 1px; flex-shrink: 0; }
+  .records-panel .panel-heading { padding: 18px; }.table-footer { padding: 13px 18px; font-size: 8px; gap: 5px; align-items: flex-start; flex-direction: column; }
+  .page-footer { flex-direction: column; gap: 5px; padding-top: 21px; padding-bottom: 21px; font-size: 9px; }
+  .records-filters { padding: 16px; gap: 9px; }.search-box { flex-basis: 100%; padding: 10px; }.search-box input { font-size: 11px; }.status-filter { flex: 1; }.status-filter select { width: 100%; padding: 9px; }.sort-select { margin: 0; width: 100%; }.sort-select select { width: 100%; background: #f8fafc; border: 1px solid #e8edf4; padding: 9px; }
+  .date-filters { padding: 0 16px 16px; gap: 10px; }.date-filters > span { width: 100%; }.date-filters label { flex: 1; min-width: 0; flex-direction: column; align-items: flex-start; gap: 4px; }.date-filters input { width: 100%; min-width: 0; }.date-filters > small { width: 100%; }.filter-summary { padding-left: 16px; padding-right: 16px; }
+  .toast { bottom: 18px; left: 18px; right: 18px; transform: none; min-width: 0; padding: 13px; }.toast > span { font-size: 11px; }
+  dialog { border-radius: 12px; width: calc(100vw - 22px); max-height: calc(100dvh - 24px); }.dialog-header { padding: 20px 19px 17px; }.dialog-body { padding: 17px 19px; }.dialog-header h2 { font-size: 20px; }.dialog-header p { font-size: 10px; }.dialog-footer { padding: 14px 19px; }.dialog-footer .button { flex: 1; min-height: 43px; font-size: 11px; }
+  .field input, .field textarea, .field select { font-size: 16px; padding: 9px; }.field { font-size: 11px; }.form-grid { gap: 9px; }.form-grid input { font-size: 12px; min-height: 42px; }.custom-day input { font-size: 14px; }.recipient-options { gap: 8px; }.recipient-option { gap: 6px; padding: 10px 8px; font-size: 10px; }.recipient-option .avatar { width: 25px; height: 25px; }.notice { font-size: 9px; }.message-preview { font-size: 9px; }.toggle-description p { font-size: 8px; }
+}
+@media (max-width: 360px) {
+  main { padding-left: 13px; padding-right: 13px; }h1 { font-size: 22px; }.stats-grid { gap: 8px; }.stat-card { padding: 12px 10px; }.stat-top { font-size: 9px; }.stat-icon { width: 25px; height: 25px; }.stat-value { font-size: 30px; }.stat-caption { font-size: 7px; }.recipient-options { grid-template-columns: 1fr; }.form-grid { grid-template-columns: 1fr; gap: 0; }.dialog-body, .dialog-header, .dialog-footer { padding-left: 16px; padding-right: 16px; }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; } }
+.archive-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.archive-controls[role="group"] .button[aria-pressed="true"] { border-color: currentColor; }
+.archive-controls.records-filters { margin-bottom: 0; }
+.archive-message { padding: 16px 20px; margin: 0; overflow-wrap: anywhere; }
+</style><script>globalThis.DOCDUE_MODE = "live";</script><script type="importmap">{"imports":{"react":"https://esm.sh/react@19.2.0","react-dom/client":"https://esm.sh/react-dom@19.2.0/client?external=react","lucide-react":"https://esm.sh/lucide-react@0.468.0?external=react"}}</script></head><body><div id="root"></div><script type="module">function _extends() { return _extends = Object.assign ? Object.assign.bind() : function (n) { for (var e = 1; e < arguments.length; e++) { var t = arguments[e]; for (var r in t) ({}).hasOwnProperty.call(t, r) && (n[r] = t[r]); } return n; }, _extends.apply(null, arguments); }
+const DEMO_TODAY = '2027-05-06';
+const BRANCHES = ['นวนคร', 'สุวรรณภูมิ', 'ชลบุรี'];
+const STATUS = {
+  normal: {
+    label: 'ยังไม่ถึงช่วงเตือน',
+    short: 'ปกติ',
+    tone: 'green'
+  },
+  soon: {
+    label: 'ใกล้หมดอายุ',
+    short: 'ใกล้หมดอายุ',
+    tone: 'amber'
+  },
+  expired: {
+    label: 'หมดอายุ',
+    short: 'หมดอายุ',
+    tone: 'red'
+  }
+};
+function formatDate(value) {
+  if (!value) return '—';
+  const [year, month, day] = value.split('-');
+  return `${day}/${month}/${year}`;
+}
+function daysLeft(endDate, today = DEMO_TODAY) {
+  return Math.round((Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000);
+}
+function getStatus(record, today = DEMO_TODAY) {
+  const remaining = daysLeft(record.endDate, today);
+  if (remaining < 0) return 'expired';
+  const threshold = record.notify ? Math.max(...record.reminderDays, 0) : 30;
+  return remaining <= threshold ? 'soon' : 'normal';
+}
+function summarize(records, today = DEMO_TODAY) {
+  return records.reduce((totals, record) => {
+    totals.total += 1;
+    totals[getStatus(record, today)] += 1;
+    return totals;
+  }, {
+    total: 0,
+    normal: 0,
+    soon: 0,
+    expired: 0
+  });
+}
+function filterRecords(records, {
+  branch = '',
+  status = '',
+  search = '',
+  from = '',
+  to = '',
+  sort = 'asc',
+  today = DEMO_TODAY
+} = {}) {
+  const query = search.trim().toLocaleLowerCase('th');
+  return records.filter(record => (!branch || record.branch === branch) && (!status || getStatus(record, today) === status) && (!query || `${record.companyName || ''} ${record.documentNumber || ''} ${record.name} ${record.detail}`.toLocaleLowerCase('th').includes(query)) && (!from || record.endDate >= from) && (!to || record.endDate <= to)).sort((a, b) => (sort === 'asc' ? 1 : -1) * a.endDate.localeCompare(b.endDate));
+}
+function validateRecord(record) {
+  if (!record.name.trim() || !record.detail.trim() || !BRANCHES.includes(record.branch)) return 'กรุณากรอกชื่อรายการ รายละเอียด และสาขาให้ครบ';
+  for (const value of [record.startDate, record.endDate]) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(Date.parse(`${value}T00:00:00Z`)) || new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) !== value) return 'กรุณาระบุวันที่ให้ถูกต้อง';
+  }
+  if (record.endDate < record.startDate) return 'วันสิ้นสุดต้องไม่น้อยกว่าวันเริ่มต้น';
+  if (record.notify && (!record.reminderDays.length || record.reminderDays.some(day => !Number.isInteger(day) || day < 0))) return 'กรุณาเลือกรอบแจ้งเตือนอย่างน้อย 1 รอบ เป็นจำนวนเต็มตั้งแต่ 0 ขึ้นไป';
+  if (record.notify && !record.recipientIds.length) return 'กรุณาเลือกผู้รับแจ้งเตือนอย่างน้อย 1 คน';
+  return '';
+}
+const IS_LIVE = globalThis.DOCDUE_MODE === 'live';
+const WRITE_ERRORS = {
+  DATA_LIMIT: 'พื้นที่บันทึกข้อมูลเต็ม กรุณาติดต่อผู้ดูแล',
+  CONFLICT: 'ข้อมูลรายการเปลี่ยนไปแล้ว กรุณาโหลดข้อมูลล่าสุดก่อนแก้ไข',
+  NOT_FOUND: 'ไม่พบรายการนี้แล้ว กรุณาโหลดข้อมูลล่าสุด',
+  VALIDATION_FAILED: 'ข้อมูลไม่ผ่านการตรวจสอบ กรุณาตรวจสอบช่องที่กรอก',
+  REQUEST_REUSED: 'คำขอนี้ถูกใช้กับข้อมูลอื่นแล้ว กรุณาโหลดข้อมูลล่าสุด',
+  BUSY: 'ระบบกำลังบันทึกข้อมูลอื่น กรุณาลองอีกครั้ง',
+  WRITE_FAILED: 'บันทึกข้อมูลไม่สำเร็จ กรุณาลองอีกครั้ง',
+  ACCESS_DENIED: 'บัญชีนี้ไม่มีสิทธิ์บันทึกข้อมูล',
+  LINE_CONFIG_REQUIRED: 'ผู้ดูแลยังไม่ได้ตั้งค่า LINE channel access token',
+  RECIPIENT_UNAVAILABLE: 'ผู้รับนี้ไม่มีอยู่หรือปิดใช้งานแล้ว',
+  RECIPIENT_CHANGED: 'ข้อมูลผู้รับเปลี่ยนแล้ว กรุณาโหลดหน้าใหม่และเลือกผู้รับอีกครั้ง',
+  LINE_REQUEST_REJECTED: 'LINE ปฏิเสธคำขอ ตรวจสอบ LINE user ID และสถานะเพื่อนกับ OA',
+  LINE_AUTH_FAILED: 'LINE ปฏิเสธ channel access token กรุณาให้ผู้ดูแลตรวจการตั้งค่า',
+  LINE_PERMISSION_DENIED: 'ช่องทาง LINE ไม่มีสิทธิ์ส่งถึงผู้รับนี้',
+  LINE_QUOTA_EXCEEDED: 'โควตา LINE ไม่พอหรือถึงขีดจำกัด กรุณาตรวจสอบก่อนลองอีกครั้ง',
+  LINE_RESULT_UNKNOWN: 'ยังยืนยันผลส่งทดสอบไม่ได้ กรุณาตรวจแชต LINE ก่อนส่งใหม่',
+  LINE_SEND_FAILED: 'ส่งข้อความทดสอบไม่สำเร็จ กรุณาให้ผู้ดูแลตรวจการตั้งค่า LINE'
+};
+function callServer(method, payload, {
+  run = globalThis.google?.script?.run,
+  timeoutMs = 30000
+} = {}) {
+  if (!run) return Promise.reject(new Error('ไม่พบการเชื่อมต่อ Apps Script'));
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (handler, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      handler(value);
+    };
+    const timer = setTimeout(() => {
+      const error = new Error('การเชื่อมต่อล่าช้า อาจบันทึกข้อมูลแล้ว ให้ลองส่งคำขอเดิมอีกครั้ง หรือออกจากฟอร์มเพื่อโหลดข้อมูลใหม่');
+      error.uncertain = true;
+      finish(reject, error);
+    }, timeoutMs);
+    try {
+      run.withSuccessHandler(value => finish(resolve, value)).withFailureHandler(() => {
+        const error = new Error('ติดต่อ Apps Script ไม่สำเร็จ อาจบันทึกข้อมูลแล้ว ให้ลองส่งคำขอเดิมอีกครั้ง หรือออกจากฟอร์มเพื่อโหลดข้อมูลใหม่');
+        error.uncertain = true;
+        finish(reject, error);
+      })[method](payload);
+    } catch (_) {
+      const error = new Error('เริ่มคำขอ Apps Script ไม่สำเร็จ');
+      finish(reject, error);
+    }
+  });
+}
+function readWriteResponse(response) {
+  if (!response?.ok) {
+    const code = response?.error?.code || 'WRITE_FAILED';
+    const table = response?.error?.table;
+    const capacityError = code === 'DATA_LIMIT' && (table === 'Documents' || table === 'AuditLog');
+    const error = new Error(capacityError ? `ชีต ${table} เต็ม กรุณาติดต่อผู้ดูแล` : WRITE_ERRORS[code] || WRITE_ERRORS.WRITE_FAILED);
+    error.code = code;
+    const definitelyUncommitted = new Set(['CONFLICT', 'NOT_FOUND', 'VALIDATION_FAILED', 'REQUEST_REUSED', 'ACCESS_DENIED', 'CONFIG_REQUIRED', 'DEPLOYMENT_INVALID', 'DATA_LIMIT']);
+    if (!definitelyUncommitted.has(code) || capacityError && response.error.pending === true) error.uncertain = true;
+    throw error;
+  }
+  const data = response.data;
+  if (!data || data.mode !== 'live' || data.readOnly !== false || !Array.isArray(data.records) || !Array.isArray(data.branches) || !Array.isArray(data.recipients) || typeof data.user?.email !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(data.today)) {
+    const error = new Error('ข้อมูลตอบกลับหลังบันทึกไม่ครบ อาจบันทึกข้อมูลแล้ว ให้ลองส่งคำขอเดิมอีกครั้ง หรือโหลดข้อมูลล่าสุด');
+    error.code = 'MALFORMED_RESPONSE';
+    error.uncertain = true;
+    throw error;
+  }
+  return data;
+}
+async function saveDocument({
+  requestId,
+  record
+}, options = {}) {
+  return readWriteResponse(await callServer('saveDocument', {
+    requestId,
+    record
+  }, options));
+}
+async function closeDocument({
+  requestId,
+  id,
+  revision
+}, options = {}) {
+  return readWriteResponse(await callServer('closeDocument', {
+    requestId,
+    id,
+    revision
+  }, options));
+}
+async function renewDocument({
+  requestId,
+  id,
+  revision,
+  record
+}, options = {}) {
+  return readWriteResponse(await callServer('renewDocument', {
+    requestId,
+    id,
+    revision,
+    record
+  }, options));
+}
+async function listArchivedDocuments({
+  search,
+  offset
+}, options = {}) {
+  const failureMessage = 'โหลดรายการที่ปิดแล้วไม่สำเร็จ กรุณาลองใหม่';
+  const response = await callServer('listArchivedDocuments', {
+    search,
+    offset
+  }, options).catch(() => {
+    throw new Error(failureMessage);
+  });
+  if (!response?.ok) {
+    const code = response?.error?.code;
+    throw new Error(code === 'ACCESS_DENIED' ? 'บัญชีนี้ไม่มีสิทธิ์เข้าถึงรายการที่ปิดแล้ว' : failureMessage);
+  }
+  const data = response.data;
+  const validOffset = data?.nextOffset === null || Number.isSafeInteger(data?.nextOffset) && data.nextOffset === offset + 50;
+  if (!validOffset || !Array.isArray(data?.records) || data.records.length > 50 || data.records.some(record => !record || ['id', 'name', 'detail', 'branch'].some(key => typeof record[key] !== 'string' || !record[key]) || typeof record.endDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(record.endDate))) throw new Error(failureMessage);
+  return data;
+}
+async function getDocumentHistory({
+  id
+}, {
+  run = globalThis.google?.script?.run,
+  timeoutMs = 30000
+} = {}) {
+  let response;
+  try {
+    response = await callServer('getDocumentHistory', {
+      id
+    }, {
+      run,
+      timeoutMs
+    });
+  } catch (cause) {
+    const error = new Error('อ่านประวัติเอกสารไม่สำเร็จ กรุณาลองใหม่');
+    if (cause?.code) error.code = cause.code;
+    throw error;
+  }
+  if (!response?.ok) {
+    const error = new Error(response?.error?.code === 'ACCESS_DENIED' ? WRITE_ERRORS.ACCESS_DENIED : 'อ่านประวัติเอกสารไม่สำเร็จ กรุณาลองใหม่');
+    error.code = response?.error?.code || 'READ_FAILED';
+    throw error;
+  }
+  const data = response.data;
+  if (!Array.isArray(data?.records) || !Array.isArray(data?.audit)) throw new Error('ข้อมูลประวัติที่ได้รับไม่ครบถ้วน');
+  return data;
+}
+async function saveRecipient(request, options = {}) {
+  return readWriteResponse(await callServer('saveRecipient', request, options));
+}
+async function sendLineTest({
+  requestId,
+  recipientId,
+  recipientVersion,
+  acknowledgeUncertainRequestId
+}, options = {}) {
+  const request = {
+    requestId,
+    recipientId,
+    recipientVersion,
+    ...(acknowledgeUncertainRequestId ? {
+      acknowledgeUncertainRequestId
+    } : {})
+  };
+  const response = await callServer('sendLineTest', request, options);
+  if (!response?.ok) {
+    const code = response?.error?.code || 'LINE_SEND_FAILED';
+    const error = new Error(WRITE_ERRORS[code] || WRITE_ERRORS.LINE_SEND_FAILED);
+    error.code = code;
+    if (/^[0-9a-f-]{36}$/i.test(response?.error?.pendingRequestId || '')) error.pendingRequestId = response.error.pendingRequestId;
+    const definitelyRejected = new Set(['VALIDATION_FAILED', 'ACCESS_DENIED', 'CONFIG_REQUIRED', 'DEPLOYMENT_INVALID', 'LINE_CONFIG_REQUIRED', 'RECIPIENT_UNAVAILABLE', 'RECIPIENT_CHANGED', 'LINE_REQUEST_REJECTED', 'LINE_AUTH_FAILED', 'LINE_PERMISSION_DENIED', 'LINE_QUOTA_EXCEEDED']);
+    if (!definitelyRejected.has(code)) error.uncertain = true;
+    throw error;
+  }
+  if (response.data?.accepted !== true) {
+    const error = new Error('ข้อมูลยืนยันผลส่งทดสอบไม่ครบ กรุณาตรวจแชต LINE ก่อนส่งใหม่');
+    error.code = 'MALFORMED_RESPONSE';
+    error.uncertain = true;
+    throw error;
+  }
+  return response.data;
+}
+async function loadBootstrap({
+  mode = IS_LIVE ? 'live' : 'demo',
+  run = globalThis.google?.script?.run,
+  timeoutMs = 30000
+} = {}) {
+  if (mode !== 'live' || !run) throw new Error('ต้องเปิดผ่าน URL ของ Apps Script Web App เพื่ออ่านข้อมูลจริง');
+  const response = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('การเชื่อมต่อใช้เวลานาน กรุณาลองโหลดข้อมูลอีกครั้ง')), timeoutMs);
+    const finish = handler => value => {
+      clearTimeout(timer);
+      handler(value);
+    };
+    try {
+      run.withSuccessHandler(finish(resolve)).withFailureHandler(finish(() => reject(new Error('ติดต่อ Apps Script ไม่สำเร็จ กรุณาตรวจบัญชีและสิทธิ์แล้วลองอีกครั้ง')))).getBootstrap();
+    } catch (_) {
+      clearTimeout(timer);
+      reject(new Error('เริ่มการเชื่อมต่อ Apps Script ไม่สำเร็จ'));
+    }
+  });
+  if (!response?.ok) {
+    const messages = {
+      ACCESS_DENIED: 'บัญชีนี้ไม่มีสิทธิ์เข้าถึง กรุณาใช้บัญชี Google ที่ผู้ดูแลอนุญาต',
+      CONFIG_REQUIRED: 'ผู้ดูแลต้องตั้งค่าการเชื่อมต่อก่อนใช้งาน',
+      DEPLOYMENT_INVALID: 'การตั้งค่า Web App ไม่ถูกต้อง กรุณาติดต่อผู้ดูแล',
+      SCHEMA_INVALID: 'โครงสร้างตารางไม่ตรงกับระบบ กรุณาติดต่อผู้ดูแล',
+      TIMEZONE_INVALID: 'เขตเวลาฐานข้อมูลไม่ถูกต้อง กรุณาติดต่อผู้ดูแล',
+      DATA_INVALID: 'พบข้อมูลที่ไม่ถูกต้องในตาราง กรุณาติดต่อผู้ดูแล'
+    };
+    throw new Error(messages[response?.error?.code] || 'อ่านข้อมูล Google Sheets ไม่สำเร็จ กรุณาลองใหม่หรือติดต่อผู้ดูแล');
+  }
+  const data = response.data;
+  if (data?.mode !== 'live' || !Array.isArray(data.records) || !Array.isArray(data.branches) || !Array.isArray(data.recipients) || typeof data.user?.email !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(data.today) || typeof data.readOnly !== 'boolean') throw new Error('ข้อมูลตอบกลับไม่ครบถ้วน กรุณาติดต่อผู้ดูแล');
+  return data;
+}
+import { KeyRound, UserRound } from 'lucide-react';
+function RecipientIcon({
+  icon: Component,
+  ...props
+}) {
+  return React.createElement(Component, _extends({
+    size: 18,
+    strokeWidth: 1.8,
+    "aria-hidden": "true"
+  }, props));
+}
+function RecipientForm({
+  recipient,
+  onCancel,
+  onSaved
+}) {
+  const [name, setName] = useState(recipient?.name || '');
+  const [active, setActive] = useState(recipient?.active ?? true);
+  const [lineUserId, setLineUserId] = useState('');
+  const [clearLineUserId, setClearLineUserId] = useState(false);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
+  const requestRef = useRef(null);
+  async function submit(event) {
+    event.preventDefault();
+    if (saving) return;
+    const action = clearLineUserId ? 'clear' : lineUserId.trim() ? 'set' : 'keep';
+    if (!requestRef.current) requestRef.current = {
+      requestId: crypto.randomUUID(),
+      ...(recipient ? {
+        id: recipient.id,
+        version: recipient.version
+      } : {}),
+      name,
+      active,
+      lineUserIdAction: action,
+      ...(action === 'set' ? {
+        lineUserId: lineUserId.trim()
+      } : {})
+    };
+    setSaving(true);
+    setError('');
+    try {
+      const data = await saveRecipient(requestRef.current);
+      onSaved(data);
+    } catch (cause) {
+      setError(cause.message);
+      setUncertain(Boolean(cause.uncertain));
+      if (!cause.uncertain) requestRef.current = null;
+    } finally {
+      setSaving(false);
+    }
+  }
+  return React.createElement("form", {
+    className: "recipient-editor",
+    onSubmit: submit
+  }, React.createElement("div", {
+    className: "recipient-editor-heading"
+  }, React.createElement("div", null, React.createElement("strong", null, recipient ? 'แก้ไขผู้รับ' : 'เพิ่มผู้รับ'), React.createElement("p", null, "\u0E43\u0E0A\u0E49 LINE user ID \u0E08\u0E32\u0E01 provider \u0E40\u0E14\u0E35\u0E22\u0E27\u0E01\u0E31\u0E1A Messaging API")), React.createElement("button", {
+    type: "button",
+    className: "icon-button",
+    "aria-label": "\u0E22\u0E01\u0E40\u0E25\u0E34\u0E01\u0E01\u0E32\u0E23\u0E41\u0E01\u0E49\u0E44\u0E02",
+    onClick: onCancel
+  }, React.createElement(RecipientIcon, {
+    icon: X
+  }))), React.createElement("label", {
+    className: "field"
+  }, "\u0E0A\u0E37\u0E48\u0E2D\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A", React.createElement("input", {
+    autoComplete: "off",
+    maxLength: 80,
+    required: true,
+    value: name,
+    disabled: saving || uncertain,
+    onChange: event => setName(event.target.value)
+  })), React.createElement("label", {
+    className: "field"
+  }, "LINE user ID", recipient?.lineUserIdConfigured && React.createElement("small", null, "\u0E40\u0E27\u0E49\u0E19\u0E27\u0E48\u0E32\u0E07\u0E40\u0E1E\u0E37\u0E48\u0E2D\u0E40\u0E01\u0E47\u0E1A\u0E04\u0E48\u0E32\u0E1B\u0E31\u0E08\u0E08\u0E38\u0E1A\u0E31\u0E19"), React.createElement("input", {
+    autoComplete: "off",
+    spellCheck: "false",
+    maxLength: 33,
+    pattern: "U[0-9a-f]{32}",
+    required: active && (!recipient || !recipient.lineUserIdConfigured),
+    placeholder: "U \u0E15\u0E32\u0E21\u0E14\u0E49\u0E27\u0E22\u0E40\u0E25\u0E02\u0E10\u0E32\u0E19\u0E2A\u0E34\u0E1A\u0E2B\u0E01 32 \u0E15\u0E31\u0E27",
+    value: lineUserId,
+    disabled: saving || uncertain || clearLineUserId,
+    onChange: event => setLineUserId(event.target.value.trim())
+  })), React.createElement("label", {
+    className: "recipient-active"
+  }, React.createElement("input", {
+    type: "checkbox",
+    checked: active,
+    disabled: saving || uncertain,
+    onChange: event => setActive(event.target.checked)
+  }), "\u0E40\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A"), recipient?.lineUserIdConfigured && React.createElement("label", {
+    className: "recipient-active"
+  }, React.createElement("input", {
+    type: "checkbox",
+    checked: clearLineUserId,
+    disabled: saving || uncertain,
+    onChange: event => setClearLineUserId(event.target.checked)
+  }), "\u0E25\u0E1A\u0E23\u0E2B\u0E31\u0E2A LINE \u0E17\u0E35\u0E48\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E44\u0E27\u0E49"), error && React.createElement("div", {
+    role: "alert",
+    className: "form-error"
+  }, React.createElement(RecipientIcon, {
+    icon: TriangleAlert
+  }), error), React.createElement("div", {
+    className: "footer-actions"
+  }, React.createElement("button", {
+    type: "button",
+    className: "button secondary",
+    disabled: saving,
+    onClick: onCancel
+  }, "\u0E22\u0E01\u0E40\u0E25\u0E34\u0E01"), React.createElement("button", {
+    type: "submit",
+    className: "button primary",
+    disabled: saving
+  }, saving ? 'กำลังบันทึก…' : uncertain ? 'ลองคำขอเดิมอีกครั้ง' : 'บันทึกผู้รับ')));
+}
+function RecipientsDialog({
+  open = false,
+  recipients = [],
+  lineEnabled = false,
+  onClose,
+  onSaved
+}) {
+  const dialog = useRef(null);
+  const [editing, setEditing] = useState(undefined);
+  const [confirmTarget, setConfirmTarget] = useState(null);
+  const [sending, setSending] = useState(false);
+  const [testNotice, setTestNotice] = useState(null);
+  const [uncertainRequest, setUncertainRequest] = useState(null);
+  const testRequest = useRef(null);
+  const acknowledgedUncertain = useRef(null);
+  useEffect(() => {
+    const node = dialog.current;
+    if (open && !node.open) node.showModal();else if (!open && node.open) node.close();
+    return () => {
+      if (node.open) node.close();
+    };
+  }, [open]);
+  async function sendTest() {
+    if (!confirmTarget || sending) return;
+    if (!testRequest.current || testRequest.current.recipientId !== confirmTarget.id) {
+      const acknowledgement = acknowledgedUncertain.current?.recipientId === confirmTarget.id ? acknowledgedUncertain.current.requestId : '';
+      testRequest.current = {
+        requestId: crypto.randomUUID(),
+        recipientId: confirmTarget.id,
+        recipientVersion: confirmTarget.version,
+        ...(acknowledgement ? {
+          acknowledgeUncertainRequestId: acknowledgement
+        } : {})
+      };
+    }
+    setSending(true);
+    setTestNotice(null);
+    try {
+      await sendLineTest(testRequest.current);
+      setTestNotice({
+        id: confirmTarget.id,
+        accepted: true,
+        message: 'LINE รับคำขอทดสอบแล้ว ยังไม่ยืนยันว่าข้อความแสดงบนอุปกรณ์ผู้รับ'
+      });
+      testRequest.current = null;
+      acknowledgedUncertain.current = null;
+    } catch (cause) {
+      setTestNotice({
+        id: confirmTarget.id,
+        accepted: false,
+        message: cause.message
+      });
+      if (cause.uncertain) {
+        const pendingRequestId = cause.pendingRequestId || testRequest.current?.requestId;
+        setUncertainRequest(pendingRequestId ? {
+          recipientId: confirmTarget.id,
+          requestId: pendingRequestId
+        } : null);
+        testRequest.current = null;
+        acknowledgedUncertain.current = null;
+      } else {
+        testRequest.current = null;
+        acknowledgedUncertain.current = null;
+      }
+    } finally {
+      setSending(false);
+      setConfirmTarget(null);
+    }
+  }
+  const uncertainRecipient = uncertainRequest && recipients.find(item => item.id === uncertainRequest.recipientId);
+  return React.createElement("dialog", {
+    ref: dialog,
+    className: "record-dialog recipient-dialog",
+    "aria-labelledby": "recipient-dialog-title",
+    onCancel: event => {
+      if (sending) {
+        event.preventDefault();
+        return;
+      }
+      onClose();
+    }
+  }, React.createElement("div", {
+    className: "dialog-header"
+  }, React.createElement("div", null, React.createElement("span", {
+    className: "eyebrow"
+  }, "LINE RECIPIENTS"), React.createElement("h2", {
+    id: "recipient-dialog-title"
+  }, "\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A\u0E41\u0E25\u0E30\u0E01\u0E32\u0E23\u0E17\u0E14\u0E2A\u0E2D\u0E1A LINE"), React.createElement("p", null, "\u0E23\u0E2B\u0E31\u0E2A\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A\u0E41\u0E25\u0E30 Token \u0E08\u0E30\u0E44\u0E21\u0E48\u0E41\u0E2A\u0E14\u0E07\u0E01\u0E25\u0E31\u0E1A\u0E43\u0E19\u0E2B\u0E19\u0E49\u0E32\u0E08\u0E2D")), React.createElement("button", {
+    className: "icon-button",
+    "aria-label": "\u0E1B\u0E34\u0E14\u0E2B\u0E19\u0E49\u0E32\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A LINE",
+    disabled: sending,
+    onClick: onClose
+  }, React.createElement(RecipientIcon, {
+    icon: X
+  }))), React.createElement("div", {
+    className: "dialog-body"
+  }, React.createElement("div", {
+    className: `notice ${lineEnabled ? '' : 'warning'}`
+  }, React.createElement(RecipientIcon, {
+    icon: lineEnabled ? Check : KeyRound
+  }), React.createElement("div", null, React.createElement("strong", null, lineEnabled ? 'พบการตั้งค่า Token ฝั่งเซิร์ฟเวอร์' : 'ยังไม่ได้ตั้งค่า LINE channel access token'), React.createElement("p", null, lineEnabled ? 'ยังต้องกดส่งทดสอบและตรวจแชตของผู้รับ' : 'เจ้าของระบบตั้งค่า LINE_CHANNEL_ACCESS_TOKEN ที่ Apps Script → Project Settings → Script Properties'))), uncertainRequest && React.createElement("div", {
+    className: "notice warning recipient-uncertain",
+    role: "alert"
+  }, React.createElement(RecipientIcon, {
+    icon: TriangleAlert
+  }), React.createElement("div", null, React.createElement("strong", null, "\u0E15\u0E23\u0E27\u0E08\u0E1C\u0E25\u0E2A\u0E48\u0E07 LINE \u0E01\u0E48\u0E2D\u0E19\u0E2A\u0E48\u0E07\u0E0B\u0E49\u0E33"), React.createElement("p", null, uncertainRecipient?.name || 'ผู้รับนี้', " \u0E2D\u0E32\u0E08\u0E44\u0E14\u0E49\u0E23\u0E31\u0E1A\u0E02\u0E49\u0E2D\u0E04\u0E27\u0E32\u0E21\u0E41\u0E25\u0E49\u0E27 \u0E01\u0E23\u0E38\u0E13\u0E32\u0E15\u0E23\u0E27\u0E08\u0E41\u0E0A\u0E15\u0E02\u0E2D\u0E07\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A\u0E01\u0E48\u0E2D\u0E19"), React.createElement("button", {
+    type: "button",
+    className: "button secondary small",
+    disabled: sending,
+    onClick: () => {
+      acknowledgedUncertain.current = uncertainRequest;
+      setUncertainRequest(null);
+      setTestNotice({
+        id: uncertainRequest.recipientId,
+        accepted: false,
+        message: 'ยืนยันแล้วว่าตรวจแชตและไม่พบข้อความเดิม กดส่งทดสอบอีกครั้งเพื่อยืนยันการส่งใหม่'
+      });
+    }
+  }, "\u0E15\u0E23\u0E27\u0E08\u0E41\u0E0A\u0E15\u0E41\u0E25\u0E49\u0E27 \u0E44\u0E21\u0E48\u0E1E\u0E1A\u0E02\u0E49\u0E2D\u0E04\u0E27\u0E32\u0E21\u0E40\u0E14\u0E34\u0E21"))), React.createElement("p", {
+    className: "recipient-id-help"
+  }, "LINE user ID \u0E02\u0E2D\u0E07\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E17\u0E35\u0E48\u0E1C\u0E39\u0E01\u0E01\u0E31\u0E1A channel \u0E14\u0E39\u0E44\u0E14\u0E49\u0E08\u0E32\u0E01 Basic settings \u0E43\u0E19 LINE Developers Console \u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A\u0E04\u0E19\u0E2D\u0E37\u0E48\u0E19\u0E15\u0E49\u0E2D\u0E07\u0E44\u0E14\u0E49 ID \u0E08\u0E32\u0E01 webhook \u0E2B\u0E23\u0E37\u0E2D\u0E0A\u0E48\u0E2D\u0E07\u0E17\u0E32\u0E07\u0E17\u0E35\u0E48 LINE \u0E23\u0E2D\u0E07\u0E23\u0E31\u0E1A \u0E41\u0E25\u0E30\u0E15\u0E49\u0E2D\u0E07\u0E21\u0E32\u0E08\u0E32\u0E01 provider \u0E40\u0E14\u0E35\u0E22\u0E27\u0E01\u0E31\u0E1A Messaging API"), React.createElement("div", {
+    className: "recipient-list-heading"
+  }, React.createElement("div", null, React.createElement("h3", null, "\u0E23\u0E32\u0E22\u0E0A\u0E37\u0E48\u0E2D\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A"), React.createElement("small", null, "\u0E08\u0E33\u0E01\u0E31\u0E14 2 \u0E04\u0E19\u0E15\u0E32\u0E21\u0E02\u0E2D\u0E1A\u0E40\u0E02\u0E15\u0E23\u0E30\u0E1A\u0E1A")), React.createElement("button", {
+    className: "button secondary small",
+    disabled: editing !== undefined || recipients.length >= 2,
+    onClick: () => {
+      setTestNotice(null);
+      setEditing(null);
+    }
+  }, React.createElement(RecipientIcon, {
+    icon: Plus,
+    size: 16
+  }), "\u0E40\u0E1E\u0E34\u0E48\u0E21\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A")), editing !== undefined && React.createElement(RecipientForm, {
+    key: editing?.id || 'new',
+    recipient: editing || null,
+    onCancel: () => setEditing(undefined),
+    onSaved: data => {
+      onSaved(data);
+      setEditing(undefined);
+    }
+  }), React.createElement("div", {
+    className: "recipient-settings-list"
+  }, recipients.length ? recipients.map(recipient => React.createElement("article", {
+    className: `recipient-settings-card ${recipient.active ? '' : 'inactive'}`,
+    key: recipient.id
+  }, React.createElement("span", {
+    className: "avatar"
+  }, React.createElement(RecipientIcon, {
+    icon: UserRound,
+    size: 16
+  })), React.createElement("div", {
+    className: "recipient-settings-info"
+  }, React.createElement("strong", null, recipient.name), React.createElement("small", null, recipient.active ? 'เปิดใช้งาน' : 'ปิดใช้งาน', " \xB7 ", recipient.lineUserIdConfigured ? 'มี LINE user ID' : 'ยังไม่มี LINE user ID'), testNotice?.id === recipient.id && React.createElement("span", {
+    className: `recipient-test-notice ${testNotice.accepted ? 'success' : 'error'}`,
+    role: testNotice.accepted ? 'status' : 'alert'
+  }, testNotice.accepted && React.createElement(RecipientIcon, {
+    icon: CircleCheck,
+    size: 14
+  }), testNotice.message)), React.createElement("div", {
+    className: "recipient-settings-actions"
+  }, React.createElement("button", {
+    className: "button secondary small",
+    disabled: editing !== undefined || sending,
+    onClick: () => {
+      setTestNotice(null);
+      setEditing(recipient);
+    }
+  }, React.createElement(RecipientIcon, {
+    icon: Pencil,
+    size: 14
+  }), "\u0E41\u0E01\u0E49\u0E44\u0E02"), React.createElement("button", {
+    className: "button secondary small",
+    disabled: !recipient.active || !recipient.lineUserIdConfigured || !lineEnabled || sending || uncertainRequest?.recipientId === recipient.id,
+    title: !lineEnabled ? 'ต้องตั้งค่า Token ก่อน' : !recipient.lineUserIdConfigured ? 'ต้องตั้ง LINE user ID ก่อน' : uncertainRequest?.recipientId === recipient.id ? 'ตรวจแชตก่อนส่งซ้ำ' : undefined,
+    onClick: () => {
+      setTestNotice(null);
+      testRequest.current = null;
+      setConfirmTarget(recipient);
+    }
+  }, React.createElement(RecipientIcon, {
+    icon: Send,
+    size: 14
+  }), uncertainRequest?.recipientId === recipient.id ? 'ตรวจแชตก่อน' : 'ส่งทดสอบ')))) : React.createElement("p", {
+    className: "muted recipient-empty"
+  }, "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A LINE \u0E17\u0E35\u0E48\u0E15\u0E31\u0E49\u0E07\u0E04\u0E48\u0E32\u0E44\u0E27\u0E49"))), React.createElement("div", {
+    className: "dialog-footer"
+  }, React.createElement("button", {
+    className: "button secondary",
+    disabled: sending,
+    onClick: onClose
+  }, "\u0E1B\u0E34\u0E14")), confirmTarget && React.createElement("div", {
+    className: "confirm-scrim"
+  }, React.createElement("section", {
+    className: "confirm-dialog",
+    role: "alertdialog",
+    "aria-modal": "true",
+    "aria-labelledby": "line-test-title"
+  }, React.createElement("h2", {
+    id: "line-test-title"
+  }, "\u0E2A\u0E48\u0E07\u0E02\u0E49\u0E2D\u0E04\u0E27\u0E32\u0E21 LINE \u0E08\u0E23\u0E34\u0E07\u0E2B\u0E23\u0E37\u0E2D\u0E44\u0E21\u0E48"), React.createElement("p", null, "\u0E08\u0E30\u0E2A\u0E48\u0E07\u0E02\u0E49\u0E2D\u0E04\u0E27\u0E32\u0E21\u0E17\u0E14\u0E2A\u0E2D\u0E1A\u0E2B\u0E19\u0E36\u0E48\u0E07\u0E02\u0E49\u0E2D\u0E04\u0E27\u0E32\u0E21\u0E16\u0E36\u0E07 ", React.createElement("strong", null, confirmTarget.name), " \u0E04\u0E19\u0E40\u0E14\u0E35\u0E22\u0E27 \u0E42\u0E14\u0E22\u0E44\u0E21\u0E48\u0E2A\u0E23\u0E49\u0E32\u0E07\u0E07\u0E32\u0E19\u0E41\u0E08\u0E49\u0E07\u0E40\u0E15\u0E37\u0E2D\u0E19\u0E02\u0E2D\u0E07\u0E40\u0E2D\u0E01\u0E2A\u0E32\u0E23"), acknowledgedUncertain.current?.recipientId === confirmTarget.id && React.createElement("p", {
+    className: "muted"
+  }, "\u0E04\u0E38\u0E13\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19\u0E27\u0E48\u0E32\u0E15\u0E23\u0E27\u0E08\u0E41\u0E0A\u0E15\u0E41\u0E25\u0E49\u0E27\u0E44\u0E21\u0E48\u0E1E\u0E1A\u0E02\u0E49\u0E2D\u0E04\u0E27\u0E32\u0E21\u0E17\u0E14\u0E2A\u0E2D\u0E1A\u0E04\u0E23\u0E31\u0E49\u0E07\u0E01\u0E48\u0E2D\u0E19"), React.createElement("div", {
+    className: "footer-actions"
+  }, React.createElement("button", {
+    className: "button secondary",
+    disabled: sending,
+    onClick: () => setConfirmTarget(null)
+  }, "\u0E22\u0E01\u0E40\u0E25\u0E34\u0E01"), React.createElement("button", {
+    className: "button primary",
+    disabled: sending,
+    onClick: sendTest
+  }, sending ? 'กำลังส่ง…' : 'ส่งข้อความทดสอบ')))));
+}
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { LayoutDashboard, Files, Bell, Building2, Plus, ArrowUpRight, ArrowRight, ChevronDown, Search, SlidersHorizontal, CalendarDays, Clock3, ShieldCheck, TriangleAlert, CircleCheck, X, Pencil, RotateCcw, Check, Info, FlaskConical, FileText, Users, Menu, ChevronRight, CircleHelp, Inbox, Send } from 'lucide-react';
+const DataContext = createContext(null);
+function Icon({
+  icon: Component,
+  ...props
+}) {
+  return React.createElement(Component, _extends({
+    size: 20,
+    strokeWidth: 1.8,
+    "aria-hidden": "true"
+  }, props));
+}
+function StatusBadge({
+  record
+}) {
+  const {
+    today
+  } = useContext(DataContext);
+  const status = STATUS[getStatus(record, today)];
+  return React.createElement("span", {
+    className: `badge ${status.tone}`
+  }, React.createElement("span", {
+    className: "status-dot"
+  }), status.label);
+}
+function Remaining({
+  record
+}) {
+  const {
+    today
+  } = useContext(DataContext);
+  const days = daysLeft(record.endDate, today);
+  return React.createElement("span", {
+    className: `remaining ${STATUS[getStatus(record, today)].tone}`
+  }, days < 0 ? `เกิน ${Math.abs(days)} วัน` : days === 0 ? 'ครบกำหนดวันนี้' : `เหลือ ${days} วัน`);
+}
+function RecordForm({
+  record,
+  renewing = false,
+  onClose,
+  onSave,
+  onReload
+}) {
+  const {
+    branches: BRANCHES,
+    recipients: RECIPIENTS,
+    recipientSettings = [],
+    lineEnabled
+  } = useContext(DataContext);
+  const dialog = useRef(null);
+  const errorRef = useRef(null);
+  const submitPending = useRef(false);
+  const [draft, setDraft] = useState(record ? {
+    ...record,
+    companyName: record.companyName || '',
+    documentNumber: record.documentNumber || '',
+    startDate: renewing ? '' : record.startDate,
+    endDate: renewing ? '' : record.endDate,
+    reminderDays: [...(record.reminderDays || [])],
+    recipientIds: [...(record.recipientIds || [])]
+  } : {
+    companyName: '',
+    documentNumber: '',
+    name: '',
+    detail: '',
+    branch: BRANCHES[0],
+    startDate: '',
+    endDate: '',
+    notify: IS_LIVE ? false : true,
+    reminderDays: [30, 7],
+    recipientIds: IS_LIVE ? [] : ['a']
+  });
+  const [extraDay, setExtraDay] = useState('');
+  const [error, setError] = useState('');
+  const [errorCode, setErrorCode] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
+  const [retryRequest, setRetryRequest] = useState(null);
+  const [closeConfirm, setCloseConfirm] = useState(false);
+  const [renewConfirm, setRenewConfirm] = useState(false);
+  const recipientOptions = [...RECIPIENTS, ...recipientSettings.filter(person => !person.active && draft.recipientIds.includes(person.id))];
+  useEffect(() => {
+    const node = dialog.current;
+    node.showModal();
+    return () => {
+      node.close();
+    };
+  }, []);
+  useEffect(() => {
+    if (error) errorRef.current?.focus();
+  }, [error]);
+  const update = (key, value) => {
+    if (saving || uncertain) return;
+    setDraft(current => ({
+      ...current,
+      [key]: value
+    }));
+    setError('');
+    setErrorCode('');
+    setRetryRequest(null);
+  };
+  const toggle = (key, value) => update(key, draft[key].includes(value) ? draft[key].filter(item => item !== value) : [...draft[key], value]);
+  function addDay() {
+    if (saving || uncertain) return;
+    if (!/^\d+$/.test(extraDay) || !Number.isSafeInteger(Number(extraDay))) {
+      setError('กรุณาระบุจำนวนวันเป็นจำนวนเต็มตั้งแต่ 0 ขึ้นไป');
+      return;
+    }
+    update('reminderDays', [...new Set([...draft.reminderDays, Number(extraDay)])].sort((a, b) => b - a));
+    setExtraDay('');
+  }
+  function submit(event) {
+    event.preventDefault();
+    if (saving || submitPending.current) return;
+    const message = extraDay !== '' ? 'กดเพิ่มจำนวนวันที่กรอกไว้ หรือล้างช่องก่อนบันทึก' : validateRecord(draft);
+    if (message) {
+      setError(message);
+      return;
+    }
+    const normalized = {
+      ...draft,
+      companyName: draft.companyName.trim(),
+      documentNumber: draft.documentNumber.trim(),
+      name: draft.name.trim(),
+      detail: draft.detail.trim(),
+      reminderDays: [...new Set(draft.reminderDays)].sort((a, b) => b - a)
+    };
+    const request = retryRequest || (renewing ? {
+      requestId: crypto.randomUUID(),
+      id: record.id,
+      revision: record.revision,
+      record: Object.fromEntries(['companyName', 'documentNumber', 'name', 'detail', 'branch', 'startDate', 'endDate', 'notify', 'reminderDays', 'recipientIds'].map(key => [key, normalized[key]]))
+    } : {
+      requestId: crypto.randomUUID(),
+      record: Object.fromEntries(['id', 'revision', 'companyName', 'documentNumber', 'name', 'detail', 'branch', 'startDate', 'endDate', 'notify', 'reminderDays', 'recipientIds'].filter(key => normalized[key] !== undefined).map(key => [key, normalized[key]]))
+    });
+    if (renewing && !renewConfirm) {
+      setRenewConfirm(true);
+      return;
+    }
+    submitPending.current = true;
+    setRetryRequest(request);
+    setSaving(true);
+    setError('');
+    Promise.resolve(onSave(normalized, request, renewing)).then(() => {
+      setRetryRequest(null);
+    }).catch(saveError => {
+      setError(saveError.message);
+      setErrorCode(saveError.code || '');
+      setUncertain(Boolean(saveError.uncertain));
+    }).finally(() => {
+      submitPending.current = false;
+      setSaving(false);
+    });
+  }
+  return React.createElement("dialog", {
+    ref: dialog,
+    className: "record-dialog",
+    "aria-labelledby": "form-title",
+    onCancel: event => {
+      event.preventDefault();
+      if (!saving) setCloseConfirm(true);
+    },
+    onClick: event => {
+      if (event.target === event.currentTarget && !saving) setCloseConfirm(true);
+    }
+  }, React.createElement("form", {
+    onSubmit: submit
+  }, React.createElement("div", {
+    className: "dialog-header"
+  }, React.createElement("div", null, React.createElement("span", {
+    className: "eyebrow"
+  }, "DOCUMENT DETAILS"), React.createElement("h2", {
+    id: "form-title"
+  }, renewing ? 'ต่ออายุเอกสาร' : record ? 'แก้ไขรายการ' : 'เพิ่มรายการใหม่'), React.createElement("p", null, renewing ? 'ตรวจสอบข้อมูลเดิม แล้วระบุวันเริ่มต้นและวันสิ้นสุดรอบใหม่' : 'เก็บวันสำคัญให้ครบ แล้วให้เราช่วยติดตาม')), React.createElement("button", {
+    type: "button",
+    className: "icon-button",
+    "aria-label": "\u0E1B\u0E34\u0E14\u0E1F\u0E2D\u0E23\u0E4C\u0E21",
+    disabled: saving,
+    onClick: () => setCloseConfirm(true)
+  }, React.createElement(Icon, {
+    icon: X
+  }))), React.createElement("div", {
+    className: "dialog-body"
+  }, React.createElement("div", {
+    className: "notice compact"
+  }, React.createElement(Icon, {
+    icon: IS_LIVE ? ShieldCheck : FlaskConical
+  }), React.createElement("span", null, IS_LIVE ? 'บันทึกลง Google Sheets เมื่อกดยืนยัน' : 'ทดลองบันทึกได้ ข้อมูลอยู่เฉพาะหน้านี้และจะรีเซ็ตเมื่อโหลดใหม่')), React.createElement("div", {
+    className: "form-section-title"
+  }, React.createElement("span", null, "01"), React.createElement("h3", null, "\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E40\u0E2D\u0E01\u0E2A\u0E32\u0E23")), React.createElement("label", {
+    className: "field"
+  }, "\u0E0A\u0E37\u0E48\u0E2D\u0E1A\u0E23\u0E34\u0E29\u0E31\u0E17", React.createElement("input", {
+    disabled: saving || uncertain,
+    maxLength: 200,
+    placeholder: "\u0E40\u0E0A\u0E48\u0E19 \u0E1A\u0E23\u0E34\u0E29\u0E31\u0E17\u0E15\u0E31\u0E27\u0E2D\u0E22\u0E48\u0E32\u0E07 \u0E08\u0E33\u0E01\u0E31\u0E14",
+    value: draft.companyName,
+    onChange: e => update('companyName', e.target.value)
+  })), React.createElement("label", {
+    className: "field"
+  }, "\u0E40\u0E25\u0E02\u0E17\u0E35\u0E48\u0E40\u0E2D\u0E01\u0E2A\u0E32\u0E23", React.createElement("input", {
+    disabled: saving || uncertain,
+    maxLength: 150,
+    placeholder: "\u0E40\u0E0A\u0E48\u0E19 DOC-001",
+    value: draft.documentNumber,
+    onChange: e => update('documentNumber', e.target.value)
+  })), React.createElement("label", {
+    className: "field"
+  }, "\u0E0A\u0E37\u0E48\u0E2D\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 ", React.createElement("span", {
+    "aria-hidden": "true"
+  }, "*"), React.createElement("input", {
+    disabled: saving || uncertain,
+    autoFocus: true,
+    required: true,
+    maxLength: 150,
+    placeholder: "\u0E40\u0E0A\u0E48\u0E19 \u0E1E.\u0E23.\u0E1A.",
+    value: draft.name,
+    onChange: e => update('name', e.target.value)
+  })), React.createElement("label", {
+    className: "field"
+  }, "\u0E23\u0E32\u0E22\u0E25\u0E30\u0E40\u0E2D\u0E35\u0E22\u0E14\u0E40\u0E2D\u0E01\u0E2A\u0E32\u0E23 ", React.createElement("span", {
+    "aria-hidden": "true"
+  }, "*"), React.createElement("textarea", {
+    disabled: saving || uncertain,
+    required: true,
+    maxLength: 500,
+    rows: 2,
+    placeholder: "\u0E40\u0E0A\u0E48\u0E19 \u0E15\u0E48\u0E2D \u0E1E.\u0E23.\u0E1A. \u0E23\u0E16\u0E22\u0E19\u0E15\u0E4C",
+    value: draft.detail,
+    onChange: e => update('detail', e.target.value)
+  })), React.createElement("label", {
+    className: "field"
+  }, "\u0E2A\u0E32\u0E02\u0E32 ", React.createElement("span", {
+    "aria-hidden": "true"
+  }, "*"), React.createElement("select", {
+    disabled: saving || uncertain,
+    required: true,
+    value: draft.branch,
+    onChange: e => update('branch', e.target.value)
+  }, BRANCHES.map(branch => React.createElement("option", {
+    key: branch
+  }, branch)))), React.createElement("div", {
+    className: "form-grid"
+  }, React.createElement("label", {
+    className: "field"
+  }, "\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E40\u0E23\u0E34\u0E48\u0E21\u0E15\u0E49\u0E19 ", React.createElement("span", {
+    "aria-hidden": "true"
+  }, "*"), React.createElement("input", {
+    disabled: saving || uncertain,
+    type: "date",
+    required: true,
+    value: draft.startDate,
+    onChange: e => update('startDate', e.target.value)
+  }), React.createElement("small", null, draft.startDate ? `${formatDate(draft.startDate)} • วัน/เดือน/ปี ค.ศ.` : 'เลือกจากปฏิทิน • ปี ค.ศ.')), React.createElement("label", {
+    className: "field"
+  }, "\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E2A\u0E34\u0E49\u0E19\u0E2A\u0E38\u0E14 ", React.createElement("span", {
+    "aria-hidden": "true"
+  }, "*"), React.createElement("input", {
+    disabled: saving || uncertain,
+    type: "date",
+    required: true,
+    value: draft.endDate,
+    onChange: e => update('endDate', e.target.value)
+  }), React.createElement("small", null, draft.endDate ? `${formatDate(draft.endDate)} • วัน/เดือน/ปี ค.ศ.` : 'เลือกจากปฏิทิน • ปี ค.ศ.'))), React.createElement("div", {
+    className: "form-section-title"
+  }, React.createElement("span", null, "02"), React.createElement("h3", null, "\u0E15\u0E31\u0E49\u0E07\u0E04\u0E48\u0E32\u0E01\u0E32\u0E23\u0E41\u0E08\u0E49\u0E07\u0E40\u0E15\u0E37\u0E2D\u0E19")), React.createElement("div", {
+    className: "notification-toggle"
+  }, React.createElement("div", {
+    className: "toggle-description"
+  }, React.createElement("span", {
+    className: "line-mark"
+  }, "L"), React.createElement("div", null, React.createElement("strong", null, "\u0E41\u0E08\u0E49\u0E07\u0E40\u0E15\u0E37\u0E2D\u0E19\u0E1C\u0E48\u0E32\u0E19 LINE"), React.createElement("p", null, IS_LIVE && RECIPIENTS.length === 0 ? 'ยังไม่มีผู้รับที่เปิดใช้งาน' : 'ส่งถึงผู้รับรายบุคคลก่อนวันสิ้นสุด'))), React.createElement("button", {
+    type: "button",
+    role: "switch",
+    "aria-checked": draft.notify,
+    "aria-label": "\u0E40\u0E1B\u0E34\u0E14\u0E41\u0E08\u0E49\u0E07\u0E40\u0E15\u0E37\u0E2D\u0E19 LINE",
+    disabled: saving || uncertain || IS_LIVE && RECIPIENTS.length === 0 && !draft.notify,
+    className: `switch ${draft.notify ? 'on' : ''}`,
+    onClick: () => update('notify', !draft.notify)
+  }, React.createElement("span", null))), draft.notify && recipientOptions.length ? React.createElement(React.Fragment, null, React.createElement("fieldset", {
+    className: "reminder-fieldset"
+  }, React.createElement("legend", null, "\u0E41\u0E08\u0E49\u0E07\u0E40\u0E15\u0E37\u0E2D\u0E19\u0E25\u0E48\u0E27\u0E07\u0E2B\u0E19\u0E49\u0E32 ", React.createElement("small", null, "\u0E40\u0E25\u0E37\u0E2D\u0E01\u0E44\u0E14\u0E49\u0E2B\u0E25\u0E32\u0E22\u0E23\u0E2D\u0E1A")), React.createElement("div", {
+    className: "day-options"
+  }, [...new Set([30, 15, 7, 1, 0, ...draft.reminderDays])].sort((a, b) => b - a).map(day => React.createElement("button", {
+    disabled: saving || uncertain,
+    type: "button",
+    key: day,
+    "aria-pressed": draft.reminderDays.includes(day),
+    className: `day-chip ${draft.reminderDays.includes(day) ? 'selected' : ''}`,
+    onClick: () => toggle('reminderDays', day)
+  }, draft.reminderDays.includes(day) && React.createElement(Icon, {
+    icon: Check,
+    size: 14
+  }), day === 0 ? 'วันครบกำหนด' : `${day} วัน`))), React.createElement("div", {
+    className: "custom-day"
+  }, React.createElement("input", {
+    disabled: saving || uncertain,
+    "aria-label": "\u0E08\u0E33\u0E19\u0E27\u0E19\u0E27\u0E31\u0E19\u0E41\u0E08\u0E49\u0E07\u0E40\u0E15\u0E37\u0E2D\u0E19\u0E40\u0E2D\u0E07",
+    type: "number",
+    min: "0",
+    step: "1",
+    placeholder: "\u0E01\u0E33\u0E2B\u0E19\u0E14\u0E08\u0E33\u0E19\u0E27\u0E19\u0E27\u0E31\u0E19\u0E40\u0E2D\u0E07",
+    value: extraDay,
+    onChange: e => {
+      if (!saving && !uncertain) {
+        setExtraDay(e.target.value);
+        setError('');
+      }
+    }
+  }), React.createElement("button", {
+    disabled: saving || uncertain,
+    type: "button",
+    className: "button secondary small",
+    onClick: addDay
+  }, React.createElement(Icon, {
+    icon: Plus,
+    size: 16
+  }), "\u0E40\u0E1E\u0E34\u0E48\u0E21"))), React.createElement("div", {
+    className: "message-preview"
+  }, React.createElement(Icon, {
+    icon: Bell,
+    size: 18
+  }), React.createElement("p", null, draft.reminderDays.length ? React.createElement(React.Fragment, null, "\u0E08\u0E30\u0E40\u0E15\u0E37\u0E2D\u0E19 ", draft.reminderDays.slice().sort((a, b) => b - a).map(day => day === 0 ? 'วันครบกำหนด' : `ก่อน ${day} วัน`).join(' และ '), draft.endDate && ` • สิ้นสุด ${formatDate(draft.endDate)}`) : 'เลือกรอบแจ้งเตือนอย่างน้อย 1 รอบ', React.createElement("small", null, IS_LIVE ? lineEnabled ? 'ระบบจะตรวจรอบแจ้งเตือนตามเวลาที่ตั้งไว้' : 'ต้องตั้งค่า LINE Token ก่อนระบบจะส่งข้อความได้' : 'ต้นแบบนี้ยังไม่ส่งข้อความ LINE จริง')))) : draft.notify ? React.createElement("p", {
+    className: "muted toggle-hint"
+  }, "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A LINE \u0E17\u0E35\u0E48\u0E40\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19") : React.createElement("p", {
+    className: "muted toggle-hint"
+  }, "\u0E1B\u0E34\u0E14\u0E01\u0E32\u0E23\u0E2A\u0E48\u0E07 LINE \u0E2A\u0E33\u0E2B\u0E23\u0E31\u0E1A\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E19\u0E35\u0E49 \u0E2A\u0E16\u0E32\u0E19\u0E30\u0E1A\u0E19 Dashboard \u0E22\u0E31\u0E07\u0E04\u0E33\u0E19\u0E27\u0E13\u0E08\u0E32\u0E01\u0E27\u0E31\u0E19\u0E2A\u0E34\u0E49\u0E19\u0E2A\u0E38\u0E14"), (draft.notify || draft.recipientIds.length > 0) && recipientOptions.length > 0 && React.createElement(React.Fragment, null, React.createElement("fieldset", {
+    className: "recipient-fieldset"
+  }, React.createElement("legend", null, "\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A\u0E41\u0E08\u0E49\u0E07\u0E40\u0E15\u0E37\u0E2D\u0E19 ", React.createElement("small", null, IS_LIVE ? 'ผู้รับที่ตั้งค่าไว้' : 'รายชื่อจำลอง')), React.createElement("div", {
+    className: "recipient-options"
+  }, recipientOptions.map((person, index) => React.createElement("label", {
+    className: `recipient-option ${draft.recipientIds.includes(person.id) ? 'selected' : ''}`,
+    key: person.id
+  }, React.createElement("input", {
+    disabled: saving || uncertain || person.active === false && !draft.recipientIds.includes(person.id),
+    type: "checkbox",
+    checked: draft.recipientIds.includes(person.id),
+    onChange: () => toggle('recipientIds', person.id)
+  }), React.createElement("span", {
+    className: `avatar person-${index}`
+  }, person.name.slice(0, 1)), React.createElement("span", null, person.name, React.createElement("small", null, person.active === false ? 'ปิดใช้งาน • ยกเลิกการเลือกได้' : 'LINE ส่วนบุคคล')))))))), React.createElement("div", {
+    className: "dialog-footer record-footer"
+  }, error && React.createElement("div", {
+    ref: errorRef,
+    tabIndex: -1,
+    role: "alert",
+    className: "form-error"
+  }, React.createElement(Icon, {
+    icon: TriangleAlert,
+    size: 18
+  }), error, ['CONFLICT', 'NOT_FOUND'].includes(errorCode) && React.createElement("button", {
+    type: "button",
+    className: "text-button",
+    onClick: onReload
+  }, "\u0E42\u0E2B\u0E25\u0E14\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14\u0E41\u0E25\u0E30\u0E17\u0E34\u0E49\u0E07\u0E09\u0E1A\u0E31\u0E1A\u0E23\u0E48\u0E32\u0E07")), React.createElement("div", {
+    className: "footer-actions"
+  }, React.createElement("button", {
+    type: "button",
+    className: "button secondary",
+    disabled: saving,
+    onClick: () => setCloseConfirm(true)
+  }, "\u0E22\u0E01\u0E40\u0E25\u0E34\u0E01"), React.createElement("button", {
+    type: "submit",
+    disabled: saving,
+    className: "button primary"
+  }, React.createElement(Icon, {
+    icon: Check,
+    size: 18
+  }), saving ? 'กำลังบันทึก…' : uncertain ? 'ลองส่งคำขอเดิมอีกครั้ง' : IS_LIVE ? 'บันทึก' : 'บันทึกตัวอย่าง')))), renewConfirm && React.createElement("div", {
+    className: "confirm-scrim"
+  }, React.createElement("section", {
+    className: "confirm-dialog",
+    role: "alertdialog",
+    "aria-modal": "true",
+    "aria-labelledby": "renew-confirm-title"
+  }, React.createElement("h2", {
+    id: "renew-confirm-title"
+  }, "\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19\u0E01\u0E32\u0E23\u0E15\u0E48\u0E2D\u0E2D\u0E32\u0E22\u0E38"), React.createElement("p", null, "\u0E23\u0E30\u0E1A\u0E1A\u0E08\u0E30\u0E1B\u0E34\u0E14\u0E23\u0E2D\u0E1A\u0E40\u0E14\u0E34\u0E21\u0E02\u0E2D\u0E07 \u201C", record.name, "\u201D \u0E41\u0E25\u0E30\u0E2A\u0E23\u0E49\u0E32\u0E07\u0E23\u0E2D\u0E1A\u0E43\u0E2B\u0E21\u0E48\u0E15\u0E32\u0E21\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E17\u0E35\u0E48\u0E23\u0E30\u0E1A\u0E38 \u0E15\u0E49\u0E2D\u0E07\u0E01\u0E32\u0E23\u0E14\u0E33\u0E40\u0E19\u0E34\u0E19\u0E01\u0E32\u0E23\u0E15\u0E48\u0E2D\u0E2B\u0E23\u0E37\u0E2D\u0E44\u0E21\u0E48"), React.createElement("div", {
+    className: "footer-actions"
+  }, React.createElement("button", {
+    type: "button",
+    className: "button secondary",
+    disabled: saving,
+    onClick: () => setRenewConfirm(false)
+  }, "\u0E01\u0E25\u0E31\u0E1A\u0E44\u0E1B\u0E15\u0E23\u0E27\u0E08\u0E2A\u0E2D\u0E1A"), React.createElement("button", {
+    type: "button",
+    className: "button primary",
+    disabled: saving,
+    onClick: () => {
+      setRenewConfirm(false);
+      submit({
+        preventDefault() {}
+      });
+    }
+  }, "\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19\u0E15\u0E48\u0E2D\u0E2D\u0E32\u0E22\u0E38")))), closeConfirm && React.createElement("div", {
+    className: "confirm-scrim"
+  }, React.createElement("section", {
+    className: "confirm-dialog",
+    role: "alertdialog",
+    "aria-modal": "true",
+    "aria-labelledby": "close-title"
+  }, React.createElement("h2", {
+    id: "close-title"
+  }, "\u0E2D\u0E2D\u0E01\u0E08\u0E32\u0E01\u0E1F\u0E2D\u0E23\u0E4C\u0E21\u0E2B\u0E23\u0E37\u0E2D\u0E44\u0E21\u0E48"), React.createElement("p", null, uncertain ? 'ยังไม่ทราบผลการบันทึก หากออกจากฟอร์ม ระบบจะโหลดข้อมูลล่าสุดเพื่อยืนยันสถานะ' : 'ข้อมูลที่ยังไม่บันทึกจะหายไป'), React.createElement("div", {
+    className: "footer-actions"
+  }, React.createElement("button", {
+    className: "button secondary",
+    onClick: () => setCloseConfirm(false)
+  }, "\u0E01\u0E25\u0E31\u0E1A\u0E44\u0E1B\u0E41\u0E01\u0E49\u0E44\u0E02"), React.createElement("button", {
+    className: "button primary",
+    onClick: () => {
+      if (uncertain) onReload();
+      onClose();
+    }
+  }, "\u0E2D\u0E2D\u0E01\u0E08\u0E32\u0E01\u0E1F\u0E2D\u0E23\u0E4C\u0E21")))));
+}
+function Records({
+  records,
+  onEdit,
+  onCloseRecord,
+  onRenew,
+  onHistory,
+  compact = false
+}) {
+  const {
+    today,
+    readOnly
+  } = useContext(DataContext);
+  if (!records.length) return React.createElement("div", {
+    className: "empty-state"
+  }, React.createElement(Icon, {
+    icon: Inbox,
+    size: 38
+  }), React.createElement("h3", null, "\u0E44\u0E21\u0E48\u0E1E\u0E1A\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E17\u0E35\u0E48\u0E15\u0E23\u0E07\u0E01\u0E31\u0E19"), React.createElement("p", null, "\u0E25\u0E2D\u0E07\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19\u0E04\u0E33\u0E04\u0E49\u0E19\u0E2B\u0E32\u0E2B\u0E23\u0E37\u0E2D\u0E25\u0E49\u0E32\u0E07\u0E15\u0E31\u0E27\u0E01\u0E23\u0E2D\u0E07"));
+  return React.createElement(React.Fragment, null, React.createElement("div", {
+    className: `table-wrap ${compact ? 'compact-table' : ''}`
+  }, React.createElement("table", null, React.createElement("thead", null, React.createElement("tr", null, React.createElement("th", {
+    scope: "col"
+  }, "\u0E25\u0E33\u0E14\u0E31\u0E1A"), React.createElement("th", {
+    scope: "col"
+  }, "\u0E0A\u0E37\u0E48\u0E2D\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 / \u0E40\u0E2D\u0E01\u0E2A\u0E32\u0E23"), React.createElement("th", {
+    scope: "col"
+  }, "\u0E0A\u0E37\u0E48\u0E2D\u0E1A\u0E23\u0E34\u0E29\u0E31\u0E17"), React.createElement("th", {
+    scope: "col"
+  }, "\u0E40\u0E25\u0E02\u0E17\u0E35\u0E48\u0E40\u0E2D\u0E01\u0E2A\u0E32\u0E23"), React.createElement("th", {
+    scope: "col"
+  }, "\u0E2A\u0E32\u0E02\u0E32"), React.createElement("th", {
+    scope: "col"
+  }, "\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E40\u0E23\u0E34\u0E48\u0E21\u0E15\u0E49\u0E19 \u2013 \u0E2A\u0E34\u0E49\u0E19\u0E2A\u0E38\u0E14"), React.createElement("th", {
+    scope: "col"
+  }, "\u0E2A\u0E16\u0E32\u0E19\u0E30"), React.createElement("th", {
+    scope: "col"
+  }, "\u0E41\u0E08\u0E49\u0E07\u0E40\u0E15\u0E37\u0E2D\u0E19"), React.createElement("th", {
+    scope: "col"
+  }, React.createElement("span", {
+    className: "sr-only"
+  }, "\u0E08\u0E31\u0E14\u0E01\u0E32\u0E23")))), React.createElement("tbody", null, records.map((record, index) => React.createElement("tr", {
+    key: record.id
+  }, React.createElement("td", {
+    className: "row-number"
+  }, String(index + 1).padStart(2, '0')), React.createElement("td", null, React.createElement("div", {
+    className: "document-cell"
+  }, React.createElement("span", {
+    className: `document-icon ${STATUS[getStatus(record, today)].tone}`
+  }, React.createElement(Icon, {
+    icon: FileText,
+    size: 19
+  })), React.createElement("div", null, React.createElement("strong", null, record.name), React.createElement("small", null, record.detail)))), React.createElement("td", {
+    className: "table-text"
+  }, record.companyName || '—'), React.createElement("td", {
+    className: "table-text"
+  }, record.documentNumber || '—'), React.createElement("td", null, React.createElement("span", {
+    className: "branch-label"
+  }, React.createElement(Icon, {
+    icon: Building2,
+    size: 14
+  }), record.branch)), React.createElement("td", {
+    className: "date-cell"
+  }, React.createElement("span", null, formatDate(record.startDate), " \u2013 ", formatDate(record.endDate)), React.createElement(Remaining, {
+    record: record
+  })), React.createElement("td", null, React.createElement(StatusBadge, {
+    record: record
+  })), React.createElement("td", null, React.createElement("span", {
+    className: `reminder-text ${!record.notify ? 'muted' : ''}`
+  }, React.createElement(Icon, {
+    icon: record.notify ? Bell : Clock3,
+    size: 14
+  }), record.notify ? record.reminderDays.map(day => day === 0 ? 'วันครบกำหนด' : day).join(', ') + (record.reminderDays.some(day => day > 0) ? ' วัน' : '') : 'ปิดการเตือน')), React.createElement("td", {
+    className: "record-actions"
+  }, React.createElement("button", {
+    className: "text-button action-link",
+    onClick: () => onHistory(record)
+  }, "\u0E1B\u0E23\u0E30\u0E27\u0E31\u0E15\u0E34"), !readOnly && React.createElement(React.Fragment, null, React.createElement("button", {
+    className: "text-button action-link",
+    disabled: !IS_LIVE,
+    title: !IS_LIVE ? 'การต่ออายุใช้ได้กับข้อมูลจริง' : undefined,
+    "aria-label": `ต่ออายุ ${record.name}`,
+    onClick: () => onRenew(record)
+  }, React.createElement(Icon, {
+    icon: RotateCcw,
+    size: 15
+  }), "\u0E15\u0E48\u0E2D\u0E2D\u0E32\u0E22\u0E38"), React.createElement("button", {
+    className: "icon-button edit-button",
+    "aria-label": `แก้ไข ${record.name}`,
+    onClick: () => onEdit(record)
+  }, React.createElement(Icon, {
+    icon: Pencil,
+    size: 17
+  })), React.createElement("button", {
+    className: "icon-button close-record-button",
+    "aria-label": `ปิด ${record.name}`,
+    onClick: () => onCloseRecord(record)
+  }, React.createElement(Icon, {
+    icon: X,
+    size: 17
+  }))))))))), React.createElement("div", {
+    className: "mobile-records"
+  }, records.map((record, index) => React.createElement("article", {
+    className: "record-card",
+    key: record.id
+  }, React.createElement("div", {
+    className: "record-card-top"
+  }, React.createElement("span", {
+    className: "row-number"
+  }, String(index + 1).padStart(2, '0')), React.createElement(StatusBadge, {
+    record: record
+  })), React.createElement("h3", null, record.name), React.createElement("p", null, record.detail), React.createElement("p", {
+    className: "record-card-meta"
+  }, record.companyName ? `บริษัท: ${record.companyName}` : 'ไม่ระบุบริษัท', record.documentNumber ? ` · เลขที่: ${record.documentNumber}` : ''), React.createElement("div", {
+    className: "record-card-info"
+  }, React.createElement("span", null, React.createElement(Icon, {
+    icon: Building2,
+    size: 14
+  }), record.branch), React.createElement(Remaining, {
+    record: record
+  })), React.createElement("div", {
+    className: "record-card-date"
+  }, React.createElement(Icon, {
+    icon: CalendarDays,
+    size: 15
+  }), formatDate(record.startDate), " \u2013 ", formatDate(record.endDate)), React.createElement("div", {
+    className: "record-card-reminder"
+  }, React.createElement(Icon, {
+    icon: Bell,
+    size: 14
+  }), record.notify ? `เตือน ${record.reminderDays.map(day => day === 0 ? 'วันครบกำหนด' : `ก่อน ${day} วัน`).join(', ')}` : 'ปิดการแจ้งเตือน LINE'), React.createElement("div", {
+    className: "record-card-actions"
+  }, React.createElement("button", {
+    className: "text-button",
+    onClick: () => onHistory(record)
+  }, "\u0E1B\u0E23\u0E30\u0E27\u0E31\u0E15\u0E34"), !readOnly && React.createElement(React.Fragment, null, React.createElement("button", {
+    className: "text-button",
+    disabled: !IS_LIVE,
+    onClick: () => onRenew(record)
+  }, React.createElement(Icon, {
+    icon: RotateCcw,
+    size: 15
+  }), "\u0E15\u0E48\u0E2D\u0E2D\u0E32\u0E22\u0E38"), React.createElement("button", {
+    className: "icon-button edit-button",
+    "aria-label": `แก้ไข ${record.name}`,
+    onClick: () => onEdit(record)
+  }, React.createElement(Icon, {
+    icon: Pencil,
+    size: 17
+  })), React.createElement("button", {
+    className: "icon-button close-record-button",
+    "aria-label": `ปิด ${record.name}`,
+    onClick: () => onCloseRecord(record)
+  }, React.createElement(Icon, {
+    icon: X,
+    size: 17
+  }))))))));
+}
+function App() {
+  const [displayDay, setDisplayDay] = useState(null);
+  const [bootstrap, setBootstrap] = useState(null);
+  const [connectionError, setConnectionError] = useState('');
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [page, setPage] = useState('dashboard');
+  const [showArchived, setShowArchived] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [records, setRecords] = useState([]);
+  const [branch, setBranch] = useState('');
+  const [status, setStatus] = useState('');
+  const [search, setSearch] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [sort, setSort] = useState('asc');
+  const [showDates, setShowDates] = useState(false);
+  const [form, setForm] = useState(null);
+  const [historyTarget, setHistoryTarget] = useState(null);
+  const [toast, setToast] = useState('');
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [recipientsOpen, setRecipientsOpen] = useState(false);
+  const [closeTarget, setCloseTarget] = useState(null);
+  const [closeError, setCloseError] = useState('');
+  const [closeErrorCode, setCloseErrorCode] = useState('');
+  const [closeUncertain, setCloseUncertain] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const closeRequest = useRef(null);
+  const closePending = useRef(false);
+  useEffect(() => {
+    let active = true;
+    setConnectionError('');
+    setBootstrap(null);
+    loadBootstrap().then(data => {
+      if (active) {
+        setBootstrap(data);
+        setRecords(data.records);
+      }
+    }).catch(error => {
+      if (active) setConnectionError(error.message);
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadAttempt]);
+  useEffect(() => {
+    if (toast) {
+      const timer = setTimeout(() => setToast(''), 4500);
+      return () => clearTimeout(timer);
+    }
+  }, [toast]);
+  const serverTime = bootstrap?.serverTime;
+  const serverDay = bootstrap?.today;
+  useEffect(() => {
+    if (!IS_LIVE || !serverDay) return;
+    const dayMs = 86400000;
+    const bangkokOffset = 7 * 3600000;
+    const receivedAt = Date.now();
+    const localTimeOfDay = (receivedAt + bangkokOffset) % dayMs;
+    const initialTime = serverTime ?? Date.parse(serverDay + 'T00:00:00+07:00') + localTimeOfDay;
+    let timer;
+    function refreshDay() {
+      clearTimeout(timer);
+      const bangkokTime = initialTime + (Date.now() - receivedAt) + bangkokOffset;
+      const day = new Date(bangkokTime).toISOString().slice(0, 10);
+      setDisplayDay(day);
+      timer = setTimeout(refreshDay, dayMs - bangkokTime % dayMs);
+    }
+    refreshDay();
+    document.addEventListener('visibilitychange', refreshDay);
+    window.addEventListener('pageshow', refreshDay);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', refreshDay);
+      window.removeEventListener('pageshow', refreshDay);
+    };
+  }, [serverTime, serverDay]);
+  function navigate(next) {
+    setPage(next);
+    setMenuOpen(false);
+    window.scrollTo({
+      top: 0,
+      behavior: 'smooth'
+    });
+  }
+  function goRecords(nextStatus = '') {
+    setShowArchived(false);
+    setStatus(nextStatus);
+    setSearch('');
+    setFrom('');
+    setTo('');
+    navigate('records');
+  }
+  async function saveRecord(draft, request) {
+    if (IS_LIVE) {
+      const data = await saveDocument(request);
+      setBootstrap(data);
+      setRecords(data.records);
+      setForm(null);
+      setToast(draft.id ? 'บันทึกการแก้ไขแล้ว' : 'เพิ่มรายการแล้ว');
+      return;
+    }
+    setRecords(current => draft.id ? current.map(item => item.id === draft.id ? draft : item) : [...current, {
+      ...draft,
+      id: crypto.randomUUID()
+    }]);
+    setForm(null);
+    setToast(draft.id ? 'แก้ไขข้อมูลตัวอย่างแล้ว' : 'เพิ่มรายการตัวอย่างแล้ว');
+  }
+  async function renewRecord(draft, request) {
+    if (!IS_LIVE) throw new Error('การต่ออายุใช้ได้กับข้อมูลจริงเท่านั้น');
+    const data = await renewDocument(request);
+    setBootstrap(data);
+    setRecords(data.records);
+    setForm(null);
+    setHistoryTarget(null);
+    setToast('ต่ออายุเอกสารแล้ว');
+  }
+  function saveRecipientSettings(data) {
+    setBootstrap(data);
+    setRecords(data.records);
+    setToast('บันทึกผู้รับ LINE แล้ว');
+  }
+  function saveOrRenew(draft, request, renewing) {
+    return renewing ? renewRecord(draft, request) : saveRecord(draft, request);
+  }
+  async function closeRecord() {
+    if (!closeTarget || closing || closePending.current) return;
+    closePending.current = true;
+    setClosing(true);
+    setCloseError('');
+    setCloseErrorCode('');
+    if (IS_LIVE) {
+      if (!closeRequest.current || closeRequest.current.id !== closeTarget.id || closeRequest.current.revision !== closeTarget.revision) closeRequest.current = {
+        requestId: crypto.randomUUID(),
+        id: closeTarget.id,
+        revision: closeTarget.revision
+      };
+      try {
+        const data = await closeDocument(closeRequest.current);
+        setBootstrap(data);
+        setRecords(data.records);
+        setCloseTarget(null);
+        closeRequest.current = null;
+        setCloseUncertain(false);
+        setCloseError('');
+        setCloseErrorCode('');
+        setToast('ปิดรายการแล้ว');
+      } catch (error) {
+        setCloseError(error.message);
+        setCloseErrorCode(error.code || '');
+        setCloseUncertain(Boolean(error.uncertain));
+      } finally {
+        closePending.current = false;
+        setClosing(false);
+      }
+      return;
+    }
+    setRecords(current => current.filter(item => item.id !== closeTarget.id));
+    setCloseTarget(null);
+    closePending.current = false;
+    setClosing(false);
+    setToast('ปิดรายการตัวอย่างแล้ว');
+  }
+  function reloadLatest() {
+    setLoadAttempt(value => value + 1);
+    setForm(null);
+    setCloseTarget(null);
+    closeRequest.current = null;
+    setCloseError('');
+    setCloseErrorCode('');
+    setCloseUncertain(false);
+  }
+  function resetDemo() {
+    setBranch('');
+    setStatus('');
+    setSearch('');
+    setFrom('');
+    setTo('');
+    setSort('asc');
+    setLoadAttempt(value => value + 1);
+  }
+  const today = IS_LIVE && displayDay > serverDay ? displayDay : serverDay;
+  const {
+    branches: BRANCHES = [],
+    user = {},
+    readOnly = true
+  } = bootstrap || {};
+  const branchRecords = filterRecords(records, {
+    branch,
+    today
+  });
+  const counts = summarize(branchRecords, today);
+  const visibleRecords = filterRecords(records, {
+    branch,
+    status,
+    search,
+    from,
+    to,
+    sort,
+    today
+  });
+  const urgent = filterRecords(branchRecords.filter(record => getStatus(record, today) !== 'normal'), {
+    sort: 'asc',
+    today
+  });
+  const dashboardPreview = filterRecords(branchRecords, {
+    sort: 'asc',
+    today
+  });
+  const branchCounts = BRANCHES.filter(item => !branch || item === branch).map(item => ({
+    name: item,
+    ...summarize(records.filter(record => record.branch === item), today)
+  }));
+  const cards = [{
+    key: 'total',
+    title: 'เอกสารทั้งหมด',
+    icon: Files,
+    tone: 'blue',
+    note: 'รายการที่กำลังติดตาม',
+    filter: ''
+  }, {
+    key: 'normal',
+    title: 'ยังไม่ถึงช่วงเตือน',
+    icon: ShieldCheck,
+    tone: 'green',
+    note: 'ยังมีเวลาดำเนินการ',
+    filter: 'normal'
+  }, {
+    key: 'soon',
+    title: 'ใกล้หมดอายุ',
+    icon: Clock3,
+    tone: 'amber',
+    note: 'อยู่ในช่วงแจ้งเตือน',
+    filter: 'soon'
+  }, {
+    key: 'expired',
+    title: 'หมดอายุแล้ว',
+    icon: TriangleAlert,
+    tone: 'red',
+    note: 'ควรดำเนินการต่ออายุ',
+    filter: 'expired'
+  }];
+  if (!bootstrap) return React.createElement("div", {
+    className: "connection-page"
+  }, React.createElement("span", {
+    className: "brand-icon"
+  }, React.createElement(Icon, {
+    icon: FileText,
+    size: 28
+  })), React.createElement("h1", null, "DocDue"), connectionError ? React.createElement(React.Fragment, null, React.createElement("h2", null, "\u0E22\u0E31\u0E07\u0E42\u0E2B\u0E25\u0E14\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49"), React.createElement("p", {
+    role: "alert"
+  }, connectionError), React.createElement("button", {
+    className: "button primary",
+    onClick: () => setLoadAttempt(value => value + 1)
+  }, "\u0E25\u0E2D\u0E07\u0E42\u0E2B\u0E25\u0E14\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07")) : React.createElement(React.Fragment, null, React.createElement("h2", null, "\u0E01\u0E33\u0E25\u0E31\u0E07\u0E42\u0E2B\u0E25\u0E14\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u2026"), React.createElement("p", {
+    role: "status"
+  }, IS_LIVE ? 'กำลังตรวจสิทธิ์และอ่าน Google Sheets' : 'กำลังเปิดต้นแบบข้อมูลจำลอง')));
+  return React.createElement(DataContext.Provider, {
+    value: {
+      ...bootstrap,
+      today
+    }
+  }, React.createElement("div", {
+    className: "app-shell"
+  }, menuOpen && React.createElement("button", {
+    className: "sidebar-scrim",
+    "aria-label": "\u0E1B\u0E34\u0E14\u0E40\u0E21\u0E19\u0E39",
+    onClick: () => setMenuOpen(false)
+  }), React.createElement("aside", {
+    className: `sidebar ${menuOpen ? 'open' : ''}`
+  }, React.createElement("a", {
+    className: "brand",
+    href: "#",
+    onClick: event => {
+      event.preventDefault();
+      navigate('dashboard');
+    }
+  }, React.createElement("span", {
+    className: "brand-icon"
+  }, React.createElement(Icon, {
+    icon: FileText,
+    size: 25
+  })), React.createElement("span", null, "Doc", React.createElement("span", {
+    className: "brand-light"
+  }, "Due"), React.createElement("small", null, "DOCUMENT TRACKER"))), React.createElement("div", {
+    className: "workspace-label"
+  }, "WORKSPACE ", React.createElement("span", null, "01")), React.createElement("div", {
+    className: "workspace"
+  }, React.createElement("span", {
+    className: "workspace-icon"
+  }, React.createElement(Icon, {
+    icon: Building2,
+    size: 17
+  })), React.createElement("div", null, "\u0E1E\u0E37\u0E49\u0E19\u0E17\u0E35\u0E48\u0E17\u0E33\u0E07\u0E32\u0E19\u0E02\u0E2D\u0E07\u0E04\u0E38\u0E13", React.createElement("small", null, "\u0E23\u0E30\u0E1A\u0E1A\u0E15\u0E34\u0E14\u0E15\u0E32\u0E21\u0E40\u0E2D\u0E01\u0E2A\u0E32\u0E23"))), React.createElement("div", {
+    className: "nav-label"
+  }, "\u0E40\u0E21\u0E19\u0E39\u0E2B\u0E25\u0E31\u0E01"), React.createElement("nav", {
+    "aria-label": "\u0E40\u0E21\u0E19\u0E39\u0E2B\u0E25\u0E31\u0E01"
+  }, React.createElement("button", {
+    className: `nav-item ${page === 'dashboard' ? 'active' : ''}`,
+    "aria-current": page === 'dashboard' ? 'page' : undefined,
+    onClick: () => navigate('dashboard')
+  }, React.createElement(Icon, {
+    icon: LayoutDashboard
+  }), "\u0E20\u0E32\u0E1E\u0E23\u0E27\u0E21 Dashboard", page === 'dashboard' && React.createElement("span", {
+    className: "nav-active-dot"
+  })), React.createElement("button", {
+    className: `nav-item ${page === 'records' ? 'active' : ''}`,
+    "aria-current": page === 'records' ? 'page' : undefined,
+    onClick: () => goRecords()
+  }, React.createElement(Icon, {
+    icon: Files
+  }), "\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E40\u0E2D\u0E01\u0E2A\u0E32\u0E23", React.createElement("span", {
+    className: "nav-count"
+  }, records.length)), IS_LIVE && React.createElement("button", {
+    className: "nav-item",
+    onClick: () => {
+      setRecipientsOpen(true);
+      setMenuOpen(false);
+    }
+  }, React.createElement(Icon, {
+    icon: Send
+  }), "\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A LINE")), React.createElement("div", {
+    className: "sidebar-bottom"
+  }, React.createElement("div", {
+    className: "sidebar-note"
+  }, React.createElement("span", {
+    className: "sidebar-note-icon"
+  }, React.createElement(Icon, {
+    icon: Bell,
+    size: 20
+  })), React.createElement("strong", null, "\u0E44\u0E21\u0E48\u0E1E\u0E25\u0E32\u0E14\u0E17\u0E38\u0E01\u0E27\u0E31\u0E19\u0E2A\u0E33\u0E04\u0E31\u0E0D"), React.createElement("p", null, "\u0E23\u0E27\u0E21\u0E40\u0E2D\u0E01\u0E2A\u0E32\u0E23\u0E44\u0E27\u0E49\u0E17\u0E35\u0E48\u0E40\u0E14\u0E35\u0E22\u0E27", React.createElement("br", null), "\u0E15\u0E34\u0E14\u0E15\u0E32\u0E21\u0E01\u0E33\u0E2B\u0E19\u0E14\u0E44\u0E14\u0E49\u0E07\u0E48\u0E32\u0E22\u0E02\u0E36\u0E49\u0E19"), React.createElement("span", {
+    className: "sidebar-note-line"
+  })), React.createElement("button", {
+    className: "help-button",
+    onClick: () => {
+      setHelpOpen(true);
+      setMenuOpen(false);
+    }
+  }, React.createElement(Icon, {
+    icon: CircleHelp,
+    size: 18
+  }), "\u0E40\u0E01\u0E35\u0E48\u0E22\u0E27\u0E01\u0E31\u0E1A\u0E15\u0E49\u0E19\u0E41\u0E1A\u0E1A", React.createElement(Icon, {
+    icon: ArrowUpRight,
+    size: 15
+  })), React.createElement("div", {
+    className: "profile"
+  }, React.createElement("span", {
+    className: "avatar"
+  }, user.name?.slice(0, 1).toUpperCase()), React.createElement("div", null, user.name, React.createElement("small", null, IS_LIVE ? user.email : "บัญชีตัวอย่าง • ผู้ดูแลระบบ")), React.createElement("span", {
+    className: "profile-dot"
+  })))), React.createElement("div", {
+    className: "main-shell"
+  }, React.createElement("header", {
+    className: "topbar"
+  }, React.createElement("div", {
+    className: "breadcrumbs"
+  }, React.createElement("button", {
+    className: "icon-button menu-button",
+    "aria-label": "\u0E40\u0E1B\u0E34\u0E14\u0E40\u0E21\u0E19\u0E39",
+    "aria-expanded": menuOpen,
+    onClick: () => setMenuOpen(!menuOpen)
+  }, React.createElement(Icon, {
+    icon: Menu
+  })), React.createElement("span", {
+    className: "breadcrumb-home"
+  }, "\u0E1E\u0E37\u0E49\u0E19\u0E17\u0E35\u0E48\u0E17\u0E33\u0E07\u0E32\u0E19"), React.createElement(Icon, {
+    icon: ChevronRight,
+    size: 14
+  }), React.createElement("strong", null, page === 'dashboard' ? 'ภาพรวม' : 'รายการเอกสาร')), React.createElement("div", {
+    className: "topbar-right"
+  }, React.createElement("span", {
+    className: "prototype-pill"
+  }, React.createElement("span", null), IS_LIVE ? "เชื่อมต่อ Google Sheets" : "ต้นแบบเซสชั่น 2"), React.createElement("span", {
+    className: "topbar-divider"
+  }), React.createElement("span", {
+    className: "avatar small-avatar"
+  }, user.name?.slice(0, 1).toUpperCase()))), React.createElement("main", null, React.createElement("div", {
+    className: "demo-banner"
+  }, React.createElement("div", null, React.createElement(Icon, {
+    icon: IS_LIVE ? ShieldCheck : FlaskConical,
+    size: 17
+  }), React.createElement("span", null, React.createElement("strong", null, IS_LIVE ? "เชื่อมต่อ Google Sheets" : "โหมดทดลอง"), React.createElement("span", {
+    className: "demo-description"
+  }, IS_LIVE ? ` · บันทึกข้อมูลจริงได้ • ${bootstrap.lineEnabled ? 'ตั้งค่า LINE Token แล้ว' : 'LINE ยังไม่ตั้งค่า'}` : " · ข้อมูลจำลอง ยังไม่เชื่อม Google Sheets และ LINE"))), React.createElement("button", {
+    onClick: resetDemo
+  }, React.createElement(Icon, {
+    icon: RotateCcw,
+    size: 13
+  }), React.createElement("span", null, IS_LIVE ? "โหลดข้อมูลใหม่" : "รีเซ็ตตัวอย่าง"))), React.createElement("div", {
+    className: "page-heading"
+  }, React.createElement("div", null, React.createElement("div", {
+    className: "eyebrow"
+  }, page === 'dashboard' ? 'YOUR DOCUMENTS, AT A GLANCE' : 'ALL YOUR DOCUMENTS'), React.createElement("h1", null, page === 'dashboard' ? 'ทุกวันสำคัญ อยู่ในการดูแล' : 'รายการเอกสาร'), React.createElement("p", null, page === 'dashboard' ? 'ติดตามสถานะเอกสารและวันครบกำหนดทั้งหมดได้ในที่เดียว' : 'จัดการเอกสาร กำหนดวันสิ้นสุด และตั้งค่าการแจ้งเตือน')), React.createElement("button", {
+    disabled: readOnly,
+    title: readOnly ? 'กำลังตรวจสิทธิ์การบันทึก' : undefined,
+    className: "button primary add-button",
+    onClick: () => setForm({
+      record: null
+    })
+  }, React.createElement(Icon, {
+    icon: Plus,
+    size: 19
+  }), "\u0E40\u0E1E\u0E34\u0E48\u0E21\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E43\u0E2B\u0E21\u0E48")), page === 'records' && IS_LIVE && React.createElement("div", {
+    className: "archive-controls",
+    role: "group",
+    "aria-label": "\u0E21\u0E38\u0E21\u0E21\u0E2D\u0E07\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E40\u0E2D\u0E01\u0E2A\u0E32\u0E23"
+  }, React.createElement("button", {
+    className: "button secondary",
+    "aria-pressed": !showArchived,
+    onClick: () => setShowArchived(false)
+  }, "\u0E01\u0E33\u0E25\u0E31\u0E07\u0E15\u0E34\u0E14\u0E15\u0E32\u0E21"), React.createElement("button", {
+    className: "button secondary",
+    "aria-pressed": showArchived,
+    onClick: () => setShowArchived(true)
+  }, "\u0E1B\u0E34\u0E14\u0E41\u0E25\u0E49\u0E27")), (page === 'dashboard' || !showArchived) && React.createElement("div", {
+    className: "section-toolbar"
+  }, React.createElement("div", {
+    className: "section-heading-inline"
+  }, React.createElement("span", {
+    className: "section-line"
+  }), React.createElement("h2", null, page === 'dashboard' ? 'ภาพรวมเอกสาร' : 'เอกสารที่ติดตาม'), React.createElement("span", {
+    className: "tiny-label"
+  }, branch || 'ทุกสาขา')), React.createElement("label", {
+    className: "branch-filter"
+  }, React.createElement(Icon, {
+    icon: Building2,
+    size: 16
+  }), React.createElement("span", {
+    className: "sr-only"
+  }, "\u0E01\u0E23\u0E2D\u0E07\u0E2A\u0E32\u0E02\u0E32"), React.createElement("select", {
+    "aria-label": "\u0E01\u0E23\u0E2D\u0E07\u0E2A\u0E32\u0E02\u0E32",
+    value: branch,
+    onChange: event => setBranch(event.target.value)
+  }, React.createElement("option", {
+    value: ""
+  }, "\u0E17\u0E38\u0E01\u0E2A\u0E32\u0E02\u0E32"), BRANCHES.map(item => React.createElement("option", {
+    key: item
+  }, item))), React.createElement(Icon, {
+    icon: ChevronDown,
+    size: 14
+  }))), page === 'dashboard' ? React.createElement(React.Fragment, null, React.createElement("div", {
+    className: "stats-grid"
+  }, cards.map(card => React.createElement("button", {
+    key: card.key,
+    className: `stat-card ${card.tone}`,
+    onClick: () => goRecords(card.filter)
+  }, React.createElement("div", {
+    className: "stat-top"
+  }, React.createElement("span", null, card.title), React.createElement("span", {
+    className: `stat-icon ${card.tone}`
+  }, React.createElement(Icon, {
+    icon: card.icon,
+    size: 20
+  }))), React.createElement("div", {
+    className: "stat-value"
+  }, counts[card.key].toString().padStart(2, '0'), React.createElement("span", null, "\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23"), React.createElement(Icon, {
+    icon: ArrowUpRight,
+    size: 18
+  })), React.createElement("div", {
+    className: "stat-caption"
+  }, React.createElement("span", {
+    className: `caption-dot ${card.tone}`
+  }), card.note)))), React.createElement("div", {
+    className: "insights-grid"
+  }, React.createElement("section", {
+    className: "panel branch-panel"
+  }, React.createElement("div", {
+    className: "panel-heading"
+  }, React.createElement("div", null, React.createElement("h2", null, "\u0E40\u0E2D\u0E01\u0E2A\u0E32\u0E23\u0E41\u0E22\u0E01\u0E15\u0E32\u0E21\u0E2A\u0E32\u0E02\u0E32"), React.createElement("p", null, "\u0E20\u0E32\u0E1E\u0E23\u0E27\u0E21\u0E2A\u0E16\u0E32\u0E19\u0E30\u0E02\u0E2D\u0E07\u0E41\u0E15\u0E48\u0E25\u0E30\u0E1E\u0E37\u0E49\u0E19\u0E17\u0E35\u0E48")), React.createElement("span", {
+    className: "soft-icon"
+  }, React.createElement(Icon, {
+    icon: Building2,
+    size: 20
+  }))), React.createElement("div", {
+    className: "bar-chart"
+  }, branchCounts.map(item => React.createElement("div", {
+    className: "bar-row",
+    key: item.name
+  }, React.createElement("div", {
+    className: "bar-label"
+  }, React.createElement("span", null, item.name), React.createElement("strong", null, item.total, React.createElement("small", null, " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23"))), React.createElement("div", {
+    className: "bar-track",
+    role: "img",
+    "aria-label": `${item.name}: ปกติ ${item.normal}, ใกล้หมดอายุ ${item.soon}, หมดอายุ ${item.expired}`,
+    style: {
+      '--bar-scale': `${item.total / Math.max(...branchCounts.map(entry => entry.total), 1) * 100}%`
+    }
+  }, React.createElement("div", {
+    className: "bar-stack"
+  }, ['normal', 'soon', 'expired'].map(key => React.createElement("span", {
+    key: key,
+    className: `bar-segment ${STATUS[key].tone}`,
+    style: {
+      flex: item[key]
+    }
+  }))))))), React.createElement("div", {
+    className: "chart-legend"
+  }, React.createElement("span", null, React.createElement("i", {
+    className: "green"
+  }), "\u0E1B\u0E01\u0E15\u0E34"), React.createElement("span", null, React.createElement("i", {
+    className: "amber"
+  }), "\u0E43\u0E01\u0E25\u0E49\u0E2B\u0E21\u0E14\u0E2D\u0E32\u0E22\u0E38"), React.createElement("span", null, React.createElement("i", {
+    className: "red"
+  }), "\u0E2B\u0E21\u0E14\u0E2D\u0E32\u0E22\u0E38"))), React.createElement("section", {
+    className: "panel urgent-panel"
+  }, React.createElement("div", {
+    className: "panel-heading"
+  }, React.createElement("div", null, React.createElement("h2", null, "\u0E2A\u0E34\u0E48\u0E07\u0E17\u0E35\u0E48\u0E15\u0E49\u0E2D\u0E07\u0E14\u0E39\u0E41\u0E25\u0E01\u0E48\u0E2D\u0E19 ", React.createElement("span", {
+    className: "number-pill"
+  }, urgent.length)), React.createElement("p", null, "\u0E40\u0E23\u0E35\u0E22\u0E07\u0E15\u0E32\u0E21\u0E27\u0E31\u0E19\u0E2A\u0E34\u0E49\u0E19\u0E2A\u0E38\u0E14\u0E17\u0E35\u0E48\u0E43\u0E01\u0E25\u0E49\u0E17\u0E35\u0E48\u0E2A\u0E38\u0E14")), React.createElement("span", {
+    className: "soft-icon amber"
+  }, React.createElement(Icon, {
+    icon: Clock3,
+    size: 20
+  }))), React.createElement("div", {
+    className: "urgent-list"
+  }, urgent.length ? urgent.slice(0, 3).map(record => React.createElement("button", {
+    className: "urgent-item",
+    key: record.id,
+    onClick: () => !readOnly && setForm({
+      record
+    })
+  }, React.createElement("span", {
+    className: `urgent-date ${STATUS[getStatus(record, today)].tone}`
+  }, React.createElement("strong", null, Number(record.endDate.slice(8))), React.createElement("small", null, new Intl.DateTimeFormat('th-TH', {
+    month: 'short',
+    timeZone: 'UTC'
+  }).format(new Date(`${record.endDate}T00:00:00Z`)))), React.createElement("span", {
+    className: "urgent-detail"
+  }, React.createElement("strong", null, record.name), React.createElement("small", null, record.branch, " ", React.createElement("span", null, "\xB7"), " ", React.createElement(Remaining, {
+    record: record
+  }))), React.createElement(Icon, {
+    icon: ChevronRight,
+    size: 17
+  }))) : React.createElement("div", {
+    className: "urgent-empty"
+  }, React.createElement(Icon, {
+    icon: CircleCheck,
+    size: 28
+  }), React.createElement("p", null, "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E40\u0E23\u0E48\u0E07\u0E14\u0E48\u0E27\u0E19\u0E43\u0E19\u0E2A\u0E32\u0E02\u0E32\u0E19\u0E35\u0E49"))), React.createElement("button", {
+    className: "text-button urgent-link",
+    onClick: () => goRecords()
+  }, urgent.length ? 'ดูรายการและสถานะทั้งหมด' : 'ดูเอกสารทั้งหมด', React.createElement(Icon, {
+    icon: ArrowRight,
+    size: 16
+  })))), React.createElement("section", {
+    className: "schedule-strip"
+  }, React.createElement("span", {
+    className: "schedule-icon"
+  }, React.createElement(Icon, {
+    icon: CalendarDays,
+    size: 20
+  })), React.createElement("div", null, React.createElement("strong", null, "\u0E15\u0E34\u0E14\u0E15\u0E32\u0E21\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 \u0E40\u0E15\u0E23\u0E35\u0E22\u0E21\u0E1E\u0E23\u0E49\u0E2D\u0E21\u0E01\u0E48\u0E2D\u0E19\u0E27\u0E31\u0E19\u0E2B\u0E21\u0E14\u0E2D\u0E32\u0E22\u0E38"), React.createElement("p", null, IS_LIVE ? "วันที่ปัจจุบัน" : "วันที่อ้างอิงจำลอง", " ", formatDate(today), " \xB7 \u0E40\u0E02\u0E15\u0E40\u0E27\u0E25\u0E32\u0E44\u0E17\u0E22 \xB7 \u0E23\u0E2D\u0E1A\u0E15\u0E23\u0E27\u0E08 ", bootstrap.notificationHour === 10 ? '10:00–11:00' : '08:00–09:00', " \u0E19.")), !IS_LIVE && React.createElement("span", {
+    className: "schedule-status"
+  }, React.createElement("span", null), "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E40\u0E1B\u0E34\u0E14\u0E41\u0E08\u0E49\u0E07\u0E40\u0E15\u0E37\u0E2D\u0E19\u0E08\u0E23\u0E34\u0E07")), React.createElement("section", {
+    className: "panel records-panel"
+  }, React.createElement("div", {
+    className: "panel-heading"
+  }, React.createElement("div", null, React.createElement("h2", null, "\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E17\u0E35\u0E48\u0E15\u0E49\u0E2D\u0E07\u0E15\u0E34\u0E14\u0E15\u0E32\u0E21"), React.createElement("p", null, "\u0E40\u0E2D\u0E01\u0E2A\u0E32\u0E23\u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14 \u0E40\u0E23\u0E35\u0E22\u0E07\u0E15\u0E32\u0E21\u0E27\u0E31\u0E19\u0E2A\u0E34\u0E49\u0E19\u0E2A\u0E38\u0E14")), React.createElement("button", {
+    className: "text-button",
+    onClick: () => goRecords()
+  }, "\u0E14\u0E39\u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14 ", React.createElement("span", {
+    className: "count-bubble"
+  }, counts.total), React.createElement(Icon, {
+    icon: ArrowUpRight,
+    size: 17
+  }))), React.createElement(Records, {
+    records: dashboardPreview.slice(0, 5),
+    compact: true,
+    onEdit: record => setForm({
+      record
+    }),
+    onCloseRecord: setCloseTarget,
+    onRenew: record => setForm({
+      record,
+      renewing: true
+    }),
+    onHistory: record => setHistoryTarget(record)
+  }), React.createElement("div", {
+    className: "table-footer"
+  }, React.createElement("span", null, "\u0E41\u0E2A\u0E14\u0E07 ", Math.min(5, counts.total), " \u0E08\u0E32\u0E01 ", counts.total, " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23"), React.createElement("span", null, IS_LIVE ? "ข้อมูล Google Sheets • วันที่" : "ข้อมูลตัวอย่าง • วันที่อ้างอิง", " ", formatDate(today))))) : showArchived ? React.createElement(ArchivedRecords, {
+    onHistory: setHistoryTarget
+  }) : React.createElement("section", {
+    className: "panel records-panel full-records"
+  }, React.createElement("div", {
+    className: "records-filters"
+  }, React.createElement("label", {
+    className: "search-box"
+  }, React.createElement(Icon, {
+    icon: Search,
+    size: 18
+  }), React.createElement("span", {
+    className: "sr-only"
+  }, "\u0E04\u0E49\u0E19\u0E2B\u0E32\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23"), React.createElement("input", {
+    placeholder: "\u0E04\u0E49\u0E19\u0E2B\u0E32\u0E0A\u0E37\u0E48\u0E2D\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 \u0E2B\u0E23\u0E37\u0E2D\u0E23\u0E32\u0E22\u0E25\u0E30\u0E40\u0E2D\u0E35\u0E22\u0E14\u2026",
+    "aria-label": "\u0E04\u0E49\u0E19\u0E2B\u0E32\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23",
+    value: search,
+    onChange: e => setSearch(e.target.value)
+  })), React.createElement("label", {
+    className: "status-filter"
+  }, React.createElement("span", {
+    className: "sr-only"
+  }, "\u0E01\u0E23\u0E2D\u0E07\u0E2A\u0E16\u0E32\u0E19\u0E30"), React.createElement("select", {
+    "aria-label": "\u0E01\u0E23\u0E2D\u0E07\u0E2A\u0E16\u0E32\u0E19\u0E30",
+    value: status,
+    onChange: e => setStatus(e.target.value)
+  }, React.createElement("option", {
+    value: ""
+  }, "\u0E17\u0E38\u0E01\u0E2A\u0E16\u0E32\u0E19\u0E30"), Object.entries(STATUS).map(([key, item]) => React.createElement("option", {
+    key: key,
+    value: key
+  }, item.label)))), React.createElement("button", {
+    className: `button secondary filter-button ${showDates ? 'is-active' : ''}`,
+    "aria-expanded": showDates,
+    onClick: () => setShowDates(!showDates)
+  }, React.createElement(Icon, {
+    icon: SlidersHorizontal,
+    size: 17
+  }), "\u0E0A\u0E48\u0E27\u0E07\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48", (from || to) && React.createElement("span", {
+    className: "filter-dot"
+  })), React.createElement("label", {
+    className: "sort-select"
+  }, React.createElement("span", {
+    className: "sr-only"
+  }, "\u0E40\u0E23\u0E35\u0E22\u0E07\u0E27\u0E31\u0E19\u0E2A\u0E34\u0E49\u0E19\u0E2A\u0E38\u0E14"), React.createElement("select", {
+    "aria-label": "\u0E40\u0E23\u0E35\u0E22\u0E07\u0E27\u0E31\u0E19\u0E2A\u0E34\u0E49\u0E19\u0E2A\u0E38\u0E14",
+    value: sort,
+    onChange: e => setSort(e.target.value)
+  }, React.createElement("option", {
+    value: "asc"
+  }, "\u0E04\u0E23\u0E1A\u0E01\u0E33\u0E2B\u0E19\u0E14\u0E43\u0E01\u0E25\u0E49\u0E2A\u0E38\u0E14"), React.createElement("option", {
+    value: "desc"
+  }, "\u0E04\u0E23\u0E1A\u0E01\u0E33\u0E2B\u0E19\u0E14\u0E44\u0E01\u0E25\u0E2A\u0E38\u0E14")))), showDates && React.createElement("div", {
+    className: "date-filters"
+  }, React.createElement("span", null, "\u0E27\u0E31\u0E19\u0E2A\u0E34\u0E49\u0E19\u0E2A\u0E38\u0E14"), React.createElement("label", null, "\u0E15\u0E31\u0E49\u0E07\u0E41\u0E15\u0E48", React.createElement("input", {
+    type: "date",
+    "aria-label": "\u0E27\u0E31\u0E19\u0E2A\u0E34\u0E49\u0E19\u0E2A\u0E38\u0E14\u0E15\u0E31\u0E49\u0E07\u0E41\u0E15\u0E48",
+    value: from,
+    onChange: e => setFrom(e.target.value)
+  })), React.createElement("label", null, "\u0E16\u0E36\u0E07", React.createElement("input", {
+    type: "date",
+    "aria-label": "\u0E27\u0E31\u0E19\u0E2A\u0E34\u0E49\u0E19\u0E2A\u0E38\u0E14\u0E16\u0E36\u0E07",
+    value: to,
+    onChange: e => setTo(e.target.value)
+  })), React.createElement("small", null, "\u0E1B\u0E35 \u0E04.\u0E28.")), (search || status || branch || from || to) && React.createElement("div", {
+    className: "filter-summary"
+  }, React.createElement("span", null, "\u0E1E\u0E1A ", visibleRecords.length, " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23", from && to && from > to ? ' • วันเริ่มช่วงต้องไม่เกินวันสิ้นช่วง' : ''), React.createElement("button", {
+    className: "text-button",
+    onClick: () => {
+      setSearch('');
+      setStatus('');
+      setBranch('');
+      setFrom('');
+      setTo('');
+    }
+  }, "\u0E25\u0E49\u0E32\u0E07\u0E15\u0E31\u0E27\u0E01\u0E23\u0E2D\u0E07 ", React.createElement(Icon, {
+    icon: X,
+    size: 14
+  }))), React.createElement(Records, {
+    records: visibleRecords,
+    onEdit: record => setForm({
+      record
+    }),
+    onCloseRecord: setCloseTarget,
+    onRenew: record => setForm({
+      record,
+      renewing: true
+    }),
+    onHistory: record => setHistoryTarget(record)
+  }), React.createElement("div", {
+    className: "table-footer"
+  }, React.createElement("span", null, "\u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14 ", visibleRecords.length, " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23"), React.createElement("span", null, IS_LIVE ? "ข้อมูลจาก Google Sheets" : "ข้อมูลอยู่เฉพาะหน้านี้ • โหลดใหม่เพื่อเริ่มต้นอีกครั้ง"))), React.createElement("footer", {
+    className: "page-footer"
+  }, React.createElement("span", null, "DocDue ", React.createElement("span", null, "\xB7"), " \u0E14\u0E39\u0E41\u0E25\u0E07\u0E48\u0E32\u0E22 \u0E44\u0E21\u0E48\u0E1E\u0E25\u0E32\u0E14\u0E01\u0E33\u0E2B\u0E19\u0E14"), React.createElement("span", null, IS_LIVE ? "ระบบจริง" : "ต้นแบบ UI / เซสชั่น 2", " ", React.createElement("span", null, "\xB7"), " ", IS_LIVE ? bootstrap.lineEnabled ? "Google Sheets • LINE Token ตั้งค่าแล้ว" : "Google Sheets • LINE ยังไม่ตั้งค่า" : "ข้อมูลจำลอง")))), form && React.createElement(RecordForm, {
+    key: `${form.record?.id || 'new'}-${form.renewing ? 'renew' : 'edit'}`,
+    record: form.record,
+    renewing: form.renewing,
+    onClose: () => setForm(null),
+    onReload: reloadLatest,
+    onSave: saveOrRenew
+  }), historyTarget && React.createElement(HistoryDialog, {
+    record: historyTarget,
+    onClose: () => setHistoryTarget(null)
+  }), IS_LIVE && React.createElement(RecipientsDialog, {
+    open: recipientsOpen,
+    recipients: bootstrap.recipientSettings || [],
+    lineEnabled: Boolean(bootstrap.lineEnabled),
+    onClose: () => setRecipientsOpen(false),
+    onSaved: saveRecipientSettings
+  }), closeTarget && React.createElement("div", {
+    className: "confirm-scrim"
+  }, React.createElement("section", {
+    className: "confirm-dialog",
+    role: "alertdialog",
+    "aria-modal": "true",
+    "aria-labelledby": "close-record-title"
+  }, React.createElement("h2", {
+    id: "close-record-title"
+  }, "\u0E1B\u0E34\u0E14\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E19\u0E35\u0E49\u0E2B\u0E23\u0E37\u0E2D\u0E44\u0E21\u0E48"), React.createElement("p", null, "\u201C", closeTarget.name, "\u201D \u0E08\u0E30\u0E16\u0E39\u0E01\u0E19\u0E33\u0E2D\u0E2D\u0E01\u0E08\u0E32\u0E01\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E17\u0E35\u0E48\u0E15\u0E34\u0E14\u0E15\u0E32\u0E21"), closeError && React.createElement("div", {
+    role: "alert",
+    className: "form-error"
+  }, React.createElement(Icon, {
+    icon: TriangleAlert,
+    size: 18
+  }), closeError, ['CONFLICT', 'NOT_FOUND'].includes(closeErrorCode) && React.createElement("button", {
+    type: "button",
+    className: "text-button",
+    onClick: reloadLatest
+  }, "\u0E42\u0E2B\u0E25\u0E14\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14")), React.createElement("div", {
+    className: "footer-actions"
+  }, React.createElement("button", {
+    className: "button secondary",
+    disabled: closing,
+    onClick: () => {
+      if (closeUncertain) reloadLatest();else setCloseTarget(null);
+    }
+  }, "\u0E22\u0E01\u0E40\u0E25\u0E34\u0E01", closeUncertain ? 'และโหลดล่าสุด' : ''), React.createElement("button", {
+    className: "button primary",
+    disabled: closing,
+    onClick: closeRecord
+  }, closing ? 'กำลังปิด…' : closeError ? 'ลองส่งคำขอเดิมอีกครั้ง' : 'ปิดรายการ')))), toast && React.createElement("div", {
+    role: "status",
+    className: "toast"
+  }, React.createElement(Icon, {
+    icon: CircleCheck,
+    size: 19
+  }), React.createElement("span", null, toast, React.createElement("small", null, IS_LIVE ? 'บันทึกลง Google Sheets แล้ว' : 'ยังไม่ได้บันทึกลง Google Sheets')), React.createElement("button", {
+    className: "icon-button",
+    "aria-label": "\u0E1B\u0E34\u0E14\u0E02\u0E49\u0E2D\u0E04\u0E27\u0E32\u0E21",
+    onClick: () => setToast('')
+  }, React.createElement(Icon, {
+    icon: X,
+    size: 16
+  }))), helpOpen && React.createElement(HelpDialog, {
+    onClose: () => setHelpOpen(false)
+  })));
+}
+function ArchivedRecords({
+  onHistory
+}) {
+  const [searchInput, setSearchInput] = useState('');
+  const [request, setRequest] = useState({
+    search: '',
+    offset: 0
+  });
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    setResult(null);
+    setError('');
+    listArchivedDocuments(request).then(data => {
+      if (active) setResult(data);
+    }).catch(reason => {
+      if (active) setError(reason.message);
+    });
+    return () => {
+      active = false;
+    };
+  }, [request]);
+  function searchArchived(event) {
+    event.preventDefault();
+    setRequest({
+      search: searchInput.trim(),
+      offset: 0
+    });
+  }
+  function historyButton(record) {
+    return React.createElement("button", {
+      className: "text-button",
+      "aria-label": `ประวัติ ${record.name}`,
+      onClick: () => onHistory(record)
+    }, "\u0E1B\u0E23\u0E30\u0E27\u0E31\u0E15\u0E34");
+  }
+  return React.createElement("section", {
+    className: "panel records-panel full-records",
+    "aria-label": "\u0E40\u0E2D\u0E01\u0E2A\u0E32\u0E23\u0E17\u0E35\u0E48\u0E1B\u0E34\u0E14\u0E41\u0E25\u0E49\u0E27"
+  }, React.createElement("form", {
+    className: "archive-controls records-filters",
+    onSubmit: searchArchived
+  }, React.createElement("label", {
+    className: "search-box"
+  }, React.createElement(Icon, {
+    icon: Search,
+    size: 18
+  }), React.createElement("span", {
+    className: "sr-only"
+  }, "\u0E04\u0E49\u0E19\u0E2B\u0E32\u0E40\u0E2D\u0E01\u0E2A\u0E32\u0E23\u0E17\u0E35\u0E48\u0E1B\u0E34\u0E14\u0E41\u0E25\u0E49\u0E27"), React.createElement("input", {
+    maxLength: 500,
+    placeholder: "\u0E04\u0E49\u0E19\u0E2B\u0E32\u0E0A\u0E37\u0E48\u0E2D\u0E2B\u0E23\u0E37\u0E2D\u0E23\u0E32\u0E22\u0E25\u0E30\u0E40\u0E2D\u0E35\u0E22\u0E14\u2026",
+    value: searchInput,
+    onChange: event => setSearchInput(event.target.value)
+  })), React.createElement("button", {
+    className: "button secondary",
+    type: "submit"
+  }, "\u0E04\u0E49\u0E19\u0E2B\u0E32")), !result && !error && React.createElement("p", {
+    className: "archive-message",
+    role: "status"
+  }, "\u0E01\u0E33\u0E25\u0E31\u0E07\u0E42\u0E2B\u0E25\u0E14\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E17\u0E35\u0E48\u0E1B\u0E34\u0E14\u0E41\u0E25\u0E49\u0E27\u2026"), error && React.createElement("div", {
+    className: "archive-message",
+    role: "alert"
+  }, error, " ", React.createElement("button", {
+    className: "text-button",
+    onClick: () => setRequest({
+      ...request
+    })
+  }, "\u0E25\u0E2D\u0E07\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07")), result && !result.records.length && React.createElement("p", {
+    className: "archive-message"
+  }, "\u0E44\u0E21\u0E48\u0E1E\u0E1A\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E17\u0E35\u0E48\u0E1B\u0E34\u0E14\u0E41\u0E25\u0E49\u0E27"), result && result.records.length > 0 && React.createElement(React.Fragment, null, React.createElement("div", {
+    className: "table-wrap"
+  }, React.createElement("table", null, React.createElement("thead", null, React.createElement("tr", null, React.createElement("th", {
+    scope: "col"
+  }, "\u0E0A\u0E37\u0E48\u0E2D\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 / \u0E40\u0E2D\u0E01\u0E2A\u0E32\u0E23"), React.createElement("th", {
+    scope: "col"
+  }, "\u0E2A\u0E32\u0E02\u0E32"), React.createElement("th", {
+    scope: "col"
+  }, "\u0E27\u0E31\u0E19\u0E2A\u0E34\u0E49\u0E19\u0E2A\u0E38\u0E14"), React.createElement("th", {
+    scope: "col"
+  }, "\u0E1B\u0E23\u0E30\u0E27\u0E31\u0E15\u0E34"))), React.createElement("tbody", null, result.records.map(record => React.createElement("tr", {
+    key: record.id
+  }, React.createElement("td", null, React.createElement("div", {
+    className: "document-cell"
+  }, React.createElement("div", null, React.createElement("strong", null, record.name), React.createElement("small", null, record.detail)))), React.createElement("td", null, record.branch), React.createElement("td", null, formatDate(record.endDate)), React.createElement("td", null, historyButton(record))))))), React.createElement("div", {
+    className: "mobile-records"
+  }, result.records.map(record => React.createElement("article", {
+    className: "record-card",
+    key: record.id
+  }, React.createElement("h3", null, record.name), React.createElement("p", null, record.detail), React.createElement("p", null, record.branch, " \xB7 \u0E2A\u0E34\u0E49\u0E19\u0E2A\u0E38\u0E14 ", formatDate(record.endDate)), React.createElement("div", {
+    className: "record-card-actions"
+  }, historyButton(record)))))), result && (request.offset > 0 || result.nextOffset !== null) && React.createElement("div", {
+    className: "table-footer"
+  }, React.createElement("button", {
+    className: "button secondary",
+    disabled: !request.offset,
+    onClick: () => setRequest({
+      ...request,
+      offset: request.offset - 50
+    })
+  }, "\u0E01\u0E48\u0E2D\u0E19\u0E2B\u0E19\u0E49\u0E32"), React.createElement("button", {
+    className: "button secondary",
+    disabled: result.nextOffset === null,
+    onClick: () => setRequest({
+      ...request,
+      offset: result.nextOffset
+    })
+  }, "\u0E16\u0E31\u0E14\u0E44\u0E1B")));
+}
+function HistoryDialog({
+  record,
+  onClose
+}) {
+  const ref = useRef(null);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const dialog = ref.current;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  useEffect(() => {
+    let active = true;
+    if (!IS_LIVE) {
+      setResult({
+        records: [record],
+        audit: []
+      });
+      return () => {
+        active = false;
+      };
+    }
+    getDocumentHistory({
+      id: record.id
+    }).then(data => {
+      if (active) setResult(data);
+    }).catch(reason => {
+      if (active) setError(reason.message);
+    });
+    return () => {
+      active = false;
+    };
+  }, [record]);
+  const lifecycleLabel = value => ({
+    active: 'รอบปัจจุบัน',
+    renewed: 'ต่ออายุแล้ว',
+    archived: 'ปิดแล้ว'
+  })[value] || value || '—';
+  const auditActionLabel = value => ({
+    create: 'เพิ่มรายการ',
+    update: 'แก้ไขรายการ',
+    close: 'ปิดรายการ',
+    renew: 'ต่ออายุเอกสาร'
+  })[value] || value || 'กิจกรรม';
+  const notificationLabel = status => ({
+    accepted: 'LINE รับคำขอแล้ว',
+    superseded: 'ข้ามรอบเก่า',
+    cancelled: 'ยกเลิก',
+    pending: 'รอส่ง',
+    sending: 'กำลังส่ง',
+    retry: 'รอลองใหม่',
+    needs_review: 'ต้องตรวจสอบ',
+    needs_fix: 'ต้องแก้ไข'
+  })[status] || status;
+  const formatAuditAt = value => {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? '—' : new Intl.DateTimeFormat('th-TH-u-ca-gregory', {
+      timeZone: 'Asia/Bangkok',
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    }).format(date);
+  };
+  return React.createElement("dialog", {
+    ref: ref,
+    className: "record-dialog history-dialog",
+    "aria-labelledby": "history-title",
+    onCancel: onClose
+  }, React.createElement("div", {
+    className: "dialog-header"
+  }, React.createElement("div", null, React.createElement("span", {
+    className: "eyebrow"
+  }, "DOCUMENT HISTORY"), React.createElement("h2", {
+    id: "history-title"
+  }, "\u0E1B\u0E23\u0E30\u0E27\u0E31\u0E15\u0E34\u0E40\u0E2D\u0E01\u0E2A\u0E32\u0E23"), React.createElement("p", null, record.name, " \xB7 ", record.branch)), React.createElement("button", {
+    className: "icon-button",
+    "aria-label": "\u0E1B\u0E34\u0E14\u0E1B\u0E23\u0E30\u0E27\u0E31\u0E15\u0E34",
+    onClick: onClose
+  }, React.createElement(Icon, {
+    icon: X
+  }))), React.createElement("div", {
+    className: "dialog-body"
+  }, !result && !error && React.createElement("p", {
+    role: "status"
+  }, "\u0E01\u0E33\u0E25\u0E31\u0E07\u0E42\u0E2B\u0E25\u0E14\u0E1B\u0E23\u0E30\u0E27\u0E31\u0E15\u0E34\u2026"), error && React.createElement("div", {
+    role: "alert",
+    className: "form-error"
+  }, React.createElement(Icon, {
+    icon: TriangleAlert,
+    size: 18
+  }), error, React.createElement("button", {
+    className: "text-button",
+    onClick: () => {
+      setError('');
+      setResult(null);
+      getDocumentHistory({
+        id: record.id
+      }).then(setResult).catch(reason => setError(reason.message));
+    }
+  }, "\u0E25\u0E2D\u0E07\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07")), result && React.createElement(React.Fragment, null, !IS_LIVE && React.createElement("p", {
+    className: "muted"
+  }, "\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E15\u0E31\u0E27\u0E2D\u0E22\u0E48\u0E32\u0E07\u0E41\u0E2A\u0E14\u0E07\u0E40\u0E09\u0E1E\u0E32\u0E30\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E19\u0E35\u0E49 \u0E44\u0E21\u0E48\u0E21\u0E35\u0E1B\u0E23\u0E30\u0E27\u0E31\u0E15\u0E34\u0E01\u0E32\u0E23\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19\u0E41\u0E1B\u0E25\u0E07"), React.createElement("div", {
+    className: "history-list"
+  }, result.records.map(item => React.createElement("article", {
+    className: "history-item",
+    key: item.id
+  }, React.createElement("div", null, React.createElement("strong", null, item.name), React.createElement("span", {
+    className: "history-lifecycle"
+  }, lifecycleLabel(item.lifecycle))), React.createElement("p", null, item.detail, " \xB7 ", item.branch), (item.companyName || item.documentNumber) && React.createElement("small", null, item.companyName || 'ไม่ระบุบริษัท', item.documentNumber ? ` · เลขที่ ${item.documentNumber}` : ''), React.createElement("small", null, formatDate(item.startDate), " \u2013 ", formatDate(item.endDate), " \xB7 revision ", item.revision), result.notifications?.filter(job => job.documentId === item.id).map(job => React.createElement("small", {
+    key: job.id
+  }, job.recipientName ? `ชื่อผู้รับปัจจุบัน ${job.recipientName}` : "ไม่พบชื่อผู้รับ", " \xB7 \u0E23\u0E2D\u0E1A ", job.milestoneDays, " \u0E27\u0E31\u0E19 (", formatDate(job.dueDate), ") \xB7 ", notificationLabel(job.status)))))), result.audit.length > 0 && React.createElement(React.Fragment, null, React.createElement("h3", {
+    className: "history-audit-heading"
+  }, "\u0E01\u0E34\u0E08\u0E01\u0E23\u0E23\u0E21"), React.createElement("ul", {
+    className: "history-audit"
+  }, result.audit.map((item, index) => React.createElement("li", {
+    key: `${item.at}-${index}`
+  }, React.createElement("strong", null, auditActionLabel(item.action)), React.createElement("span", null, item.actor || 'ผู้ดูแล', " \xB7 ", formatAuditAt(item.at)))))))), React.createElement("div", {
+    className: "dialog-footer"
+  }, React.createElement("button", {
+    className: "button secondary",
+    onClick: onClose
+  }, "\u0E1B\u0E34\u0E14")));
+}
+function HelpDialog({
+  onClose
+}) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  if (IS_LIVE) return React.createElement("dialog", {
+    ref: ref,
+    className: "help-dialog",
+    "aria-labelledby": "live-help-title",
+    onCancel: onClose
+  }, React.createElement("div", {
+    className: "dialog-header"
+  }, React.createElement("h2", {
+    id: "live-help-title"
+  }, "\u0E01\u0E32\u0E23\u0E08\u0E31\u0E14\u0E01\u0E32\u0E23\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E08\u0E23\u0E34\u0E07"), React.createElement("button", {
+    className: "icon-button",
+    "aria-label": "\u0E1B\u0E34\u0E14\u0E04\u0E33\u0E41\u0E19\u0E30\u0E19\u0E33",
+    onClick: onClose
+  }, React.createElement(Icon, {
+    icon: X
+  }))), React.createElement("div", {
+    className: "dialog-body"
+  }, React.createElement("p", null, "\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E2D\u0E48\u0E32\u0E19\u0E41\u0E25\u0E30\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E25\u0E07 Google Sheets \u0E15\u0E32\u0E21\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E17\u0E35\u0E48\u0E44\u0E14\u0E49\u0E23\u0E31\u0E1A\u0E2D\u0E19\u0E38\u0E0D\u0E32\u0E15 \u0E43\u0E0A\u0E49\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E1B\u0E31\u0E08\u0E08\u0E38\u0E1A\u0E31\u0E19\u0E15\u0E32\u0E21\u0E40\u0E27\u0E25\u0E32\u0E44\u0E17\u0E22 \u0E01\u0E32\u0E23\u0E40\u0E1E\u0E34\u0E48\u0E21 \u0E41\u0E01\u0E49\u0E44\u0E02 \u0E41\u0E25\u0E30\u0E1B\u0E34\u0E14\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E08\u0E30\u0E2D\u0E31\u0E1B\u0E40\u0E14\u0E15\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E08\u0E23\u0E34\u0E07\u0E2B\u0E25\u0E31\u0E07\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08"), React.createElement("p", null, "\u0E01\u0E32\u0E23\u0E41\u0E08\u0E49\u0E07\u0E40\u0E15\u0E37\u0E2D\u0E19 LINE \u0E15\u0E49\u0E2D\u0E07\u0E15\u0E31\u0E49\u0E07\u0E04\u0E48\u0E32 Token \u0E40\u0E1B\u0E34\u0E14\u0E41\u0E08\u0E49\u0E07\u0E40\u0E15\u0E37\u0E2D\u0E19\u0E43\u0E19\u0E40\u0E2D\u0E01\u0E2A\u0E32\u0E23 \u0E41\u0E25\u0E30\u0E40\u0E25\u0E37\u0E2D\u0E01\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A\u0E17\u0E35\u0E48\u0E40\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19 \u0E1B\u0E38\u0E48\u0E21\u0E42\u0E2B\u0E25\u0E14\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E43\u0E2B\u0E21\u0E48\u0E08\u0E30\u0E2D\u0E48\u0E32\u0E19\u0E15\u0E32\u0E23\u0E32\u0E07\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07")), React.createElement("div", {
+    className: "dialog-footer"
+  }, React.createElement("button", {
+    className: "button primary",
+    onClick: onClose
+  }, "\u0E40\u0E02\u0E49\u0E32\u0E43\u0E08\u0E41\u0E25\u0E49\u0E27")));
+  return React.createElement("dialog", {
+    ref: ref,
+    className: "help-dialog",
+    "aria-labelledby": "help-title",
+    onCancel: onClose,
+    onClick: event => {
+      if (event.target === event.currentTarget) onClose();
+    }
+  }, React.createElement("div", {
+    className: "dialog-header"
+  }, React.createElement("div", null, React.createElement("span", {
+    className: "eyebrow"
+  }, "PROTOTYPE GUIDE"), React.createElement("h2", {
+    id: "help-title"
+  }, "\u0E40\u0E01\u0E35\u0E48\u0E22\u0E27\u0E01\u0E31\u0E1A\u0E15\u0E49\u0E19\u0E41\u0E1A\u0E1A")), React.createElement("button", {
+    className: "icon-button",
+    "aria-label": "\u0E1B\u0E34\u0E14\u0E04\u0E33\u0E41\u0E19\u0E30\u0E19\u0E33",
+    onClick: onClose
+  }, React.createElement(Icon, {
+    icon: X
+  }))), React.createElement("div", {
+    className: "dialog-body"
+  }, React.createElement("p", null, "\u0E40\u0E0B\u0E2A\u0E0A\u0E31\u0E48\u0E19 2 \u0E43\u0E0A\u0E49\u0E15\u0E23\u0E27\u0E08\u0E2B\u0E19\u0E49\u0E32\u0E15\u0E32\u0E41\u0E25\u0E30\u0E02\u0E31\u0E49\u0E19\u0E15\u0E2D\u0E19\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19\u0E14\u0E49\u0E27\u0E22\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E08\u0E33\u0E25\u0E2D\u0E07 12 \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 \u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E2D\u0E49\u0E32\u0E07\u0E2D\u0E34\u0E07 06/05/2027"), React.createElement("div", {
+    className: "help-feature"
+  }, React.createElement(Icon, {
+    icon: LayoutDashboard
+  }), React.createElement("div", null, React.createElement("strong", null, "\u0E17\u0E14\u0E25\u0E2D\u0E07\u0E44\u0E14\u0E49\u0E15\u0E2D\u0E19\u0E19\u0E35\u0E49"), React.createElement("p", null, "\u0E14\u0E39 Dashboard \u0E01\u0E23\u0E2D\u0E07/\u0E04\u0E49\u0E19\u0E2B\u0E32 \u0E40\u0E1E\u0E34\u0E48\u0E21\u0E41\u0E25\u0E30\u0E41\u0E01\u0E49\u0E44\u0E02\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 \u0E40\u0E25\u0E37\u0E2D\u0E01\u0E23\u0E2D\u0E1A\u0E40\u0E15\u0E37\u0E2D\u0E19\u0E41\u0E25\u0E30\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A \u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E23\u0E35\u0E40\u0E0B\u0E47\u0E15\u0E40\u0E21\u0E37\u0E48\u0E2D\u0E42\u0E2B\u0E25\u0E14\u0E43\u0E2B\u0E21\u0E48"))), React.createElement("div", {
+    className: "help-feature"
+  }, React.createElement(Icon, {
+    icon: Users
+  }), React.createElement("div", null, React.createElement("strong", null, "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E23\u0E30\u0E1A\u0E1A\u0E08\u0E23\u0E34\u0E07"), React.createElement("p", null, "\u0E0A\u0E37\u0E48\u0E2D\u0E1C\u0E39\u0E49\u0E14\u0E39\u0E41\u0E25\u0E40\u0E1B\u0E47\u0E19\u0E0A\u0E37\u0E48\u0E2D\u0E08\u0E33\u0E25\u0E2D\u0E07 \u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E25\u0E07\u0E0A\u0E37\u0E48\u0E2D\u0E40\u0E02\u0E49\u0E32\u0E43\u0E0A\u0E49 \u0E40\u0E0A\u0E37\u0E48\u0E2D\u0E21 Google Sheets \u0E2B\u0E23\u0E37\u0E2D\u0E2A\u0E48\u0E07 LINE"))), React.createElement("div", {
+    className: "help-feature"
+  }, React.createElement(Icon, {
+    icon: Info
+  }), React.createElement("div", null, React.createElement("strong", null, "\u0E02\u0E31\u0E49\u0E19\u0E15\u0E2D\u0E19\u0E16\u0E31\u0E14\u0E44\u0E1B"), React.createElement("p", null, "\u0E40\u0E0A\u0E37\u0E48\u0E2D\u0E21\u0E23\u0E30\u0E1A\u0E1A\u0E41\u0E25\u0E30\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C\u0E43\u0E19\u0E40\u0E0B\u0E2A\u0E0A\u0E31\u0E48\u0E19 3 \u0E08\u0E31\u0E14\u0E01\u0E32\u0E23\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E08\u0E23\u0E34\u0E07\u0E43\u0E19\u0E40\u0E0B\u0E2A\u0E0A\u0E31\u0E48\u0E19 4 \u0E15\u0E48\u0E2D\u0E2D\u0E32\u0E22\u0E38\u0E43\u0E19\u0E40\u0E0B\u0E2A\u0E0A\u0E31\u0E48\u0E19 5 \u0E41\u0E25\u0E30 LINE \u0E43\u0E19\u0E40\u0E0B\u0E2A\u0E0A\u0E31\u0E48\u0E19 6\u20137")))), React.createElement("div", {
+    className: "dialog-footer"
+  }, React.createElement("button", {
+    className: "button primary",
+    onClick: onClose
+  }, "\u0E40\u0E02\u0E49\u0E32\u0E43\u0E08\u0E41\u0E25\u0E49\u0E27")));
+}
+createRoot(document.getElementById('root')).render(React.createElement(React.StrictMode, null, React.createElement(App, null)));</script></body></html>

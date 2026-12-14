@@ -21,6 +21,7 @@ const WRITE_ERRORS = {
   DEPLOYMENT_INVALID: 'การตั้งค่า Web App ไม่ถูกต้อง กรุณาติดต่อผู้ดูแล',
   SCHEMA_INVALID: 'โครงสร้างตารางไม่ตรงกับระบบ กรุณาติดต่อผู้ดูแล',
   TIMEZONE_INVALID: 'เขตเวลาฐานข้อมูลไม่ถูกต้อง กรุณาติดต่อผู้ดูแล',
+  DATA_INVALID: 'พบข้อมูลที่ไม่ถูกต้องในตาราง กรุณาติดต่อผู้ดูแล',
   ATTACHMENT_INVALID: 'กรุณาเลือกไฟล์ PDF หรือ DOCX ที่ถูกต้อง ขนาดไม่เกิน 5 MiB',
   ATTACHMENT_CONFIG_REQUIRED: 'ผู้ดูแลยังไม่ได้ตั้งค่าบริการไฟล์แนบ',
   ATTACHMENT_UNAVAILABLE: 'ยังยืนยันผลจากบริการไฟล์แนบไม่ได้ กรุณาลองคำขอเดิม',
@@ -69,7 +70,7 @@ function readWriteResponse(response) {
   if (!response?.ok) {
     const code = response?.error?.code || 'WRITE_FAILED';
     const table = response?.error?.table;
-    const capacityError = code === 'DATA_LIMIT' && (table === 'Documents' || table === 'AuditLog');
+    const capacityError = code === 'DATA_LIMIT' && (table === 'Documents' || table === 'AuditLog' || table === 'Recipients');
     const error = new Error(capacityError ? `ชีต ${table} เต็ม กรุณาติดต่อผู้ดูแล` : WRITE_ERRORS[code] || WRITE_ERRORS.WRITE_FAILED);
     error.code = code;
     const definitelyUncommitted = new Set(['CONFLICT', 'NOT_FOUND', 'VALIDATION_FAILED', 'DUPLICATE_DOCUMENT_NUMBER', 'DUPLICATE_RECIPIENT_EMAIL', 'DOCUMENT_RECOVERY_CONFLICT', 'RECIPIENT_RECOVERY_CONFLICT', 'RECIPIENT_WRITE_DISCARDED', 'REQUEST_REUSED', 'BUSY', 'ACCESS_DENIED', 'CONFIG_REQUIRED', 'DEPLOYMENT_INVALID', 'SCHEMA_INVALID', 'TIMEZONE_INVALID', 'DATA_LIMIT', 'ATTACHMENT_INVALID', 'ATTACHMENT_CONFIG_REQUIRED']);
@@ -86,14 +87,22 @@ function readWriteResponse(response) {
   return data;
 }
 
-async function encodeAttachment(attachment) {
+export async function encodeAttachment(attachment) {
   if (!attachment) return undefined;
   if (attachment.action === 'remove') return { action: 'remove' };
   if (attachment.action === 'replace') {
+    if (typeof attachment.base64 === 'string' && typeof attachment.name === 'string') {
+      return { action: 'replace', name: attachment.name, base64: attachment.base64 };
+    }
     const file = attachment.file;
     const base64 = await new Promise((resolve, reject) => {
       const reader = new FileReader();
-      reader.onload = () => resolve(reader.result.split(',')[1]);
+      reader.onload = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        const comma = result.indexOf(',');
+        if (comma < 0) { reject(new Error('อ่านไฟล์จากเครื่องไม่สำเร็จ กรุณาเลือกไฟล์อีกครั้ง')); return; }
+        resolve(result.slice(comma + 1));
+      };
       reader.onerror = reader.onabort = () => reject(new Error('อ่านไฟล์จากเครื่องไม่สำเร็จ กรุณาเลือกไฟล์อีกครั้ง'));
       reader.readAsDataURL(file);
     });
@@ -160,14 +169,14 @@ export async function listArchivedDocuments({ search, offset }, options = {}) {
   const validOffset = data?.nextOffset === null || (Number.isSafeInteger(data?.nextOffset) && data.nextOffset === offset + 50);
   const validTotal = data?.total === undefined || (Number.isSafeInteger(data.total) && data.total >= 0);
   if (!validOffset || !validTotal || !Array.isArray(data?.records) || data.records.length > 50 || data.records.some(record =>
-    !record || ['id', 'name', 'detail', 'branch'].some(key => typeof record[key] !== 'string' || !record[key]) ||
+    !record || ['id', 'name', 'branch'].some(key => typeof record[key] !== 'string' || !record[key]) || typeof record.detail !== 'string' ||
     (record.expiryMode === 'undated' ? record.endDate !== '' : typeof record.endDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(record.endDate)) ||
     ['companyName', 'documentNumber', 'closeNote', 'closedAt'].some(key => record[key] !== undefined && typeof record[key] !== 'string')
   )) throw new Error(failureMessage);
   return data;
 }
 
-export async function getDocumentHistory({ id }, { run = globalThis.google?.script?.run, timeoutMs = 30000 } = {}) {
+export async function getDocumentHistory({ id }, { run = globalThis.google?.script?.run, timeoutMs = defaultTimeoutMs(30000) } = {}) {
   let response;
   try {
     response = await callServer('getDocumentHistory', { id }, { run, timeoutMs });
@@ -177,7 +186,7 @@ export async function getDocumentHistory({ id }, { run = globalThis.google?.scri
     throw error;
   }
   if (!response?.ok) {
-    const error = new Error(response?.error?.code === 'ACCESS_DENIED' ? WRITE_ERRORS.ACCESS_DENIED : 'อ่านประวัติเอกสารไม่สำเร็จ กรุณาลองใหม่');
+    const error = new Error(response?.error?.code === 'ACCESS_DENIED' ? 'บัญชีนี้ไม่มีสิทธิ์อ่านประวัติเอกสาร' : 'อ่านประวัติเอกสารไม่สำเร็จ กรุณาลองใหม่');
     error.code = response?.error?.code || 'READ_FAILED';
     throw error;
   }
@@ -214,7 +223,7 @@ export async function sendEmailTest({ requestId, recipientId, recipientVersion, 
   return response.data;
 }
 
-export async function loadBootstrap({ mode = IS_LIVE ? 'live' : 'demo', run = globalThis.google?.script?.run, timeoutMs = 30000 } = {}) {
+export async function loadBootstrap({ mode = IS_LIVE ? 'live' : 'demo', run = globalThis.google?.script?.run, timeoutMs = defaultTimeoutMs(30000) } = {}) {
   if (mode === 'demo') {
     return { mode: 'demo', today: '2027-05-06', user: { name: 'ผู้ดูแล A', email: '' }, isOwner: true, branches: ['นวนคร', 'สุวรรณภูมิ', 'ชลบุรี'], recipients: [{ id: 'a', name: 'ผู้ดูแล A' }, { id: 'b', name: 'ผู้ดูแล B' }], recipientSettings: [], records: structuredClone(DEMO_RECORDS), readOnly: false };
   }

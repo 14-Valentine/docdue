@@ -37,6 +37,70 @@ function doPost(event) {
   }
 }
 
+function setupAttachmentStorage_() {
+  var settings = PropertiesService.getScriptProperties();
+  openAttachmentBook_(settings);
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) rejectAttachment_('ATTACHMENT_UNAVAILABLE');
+  try {
+    var createdFolder = false;
+    var folderId = settings.getProperty('DOCDUE_ATTACHMENT_FOLDER_ID');
+    var folder = null;
+    if (validDriveId_(folderId)) {
+      try {
+        folder = Drive.Files.get(folderId, { fields: 'mimeType,ownedByMe,shared,trashed' });
+      } catch (_) {
+        folder = null;
+      }
+    }
+    if (!folder || folder.mimeType !== 'application/vnd.google-apps.folder' || folder.ownedByMe !== true || folder.shared !== false || folder.trashed) {
+      folderId = Drive.Files.create({ name: 'DocDue Attachments', mimeType: 'application/vnd.google-apps.folder' }, null, { fields: 'id' }).id;
+      if (!validDriveId_(folderId)) rejectAttachment_('ATTACHMENT_UNAVAILABLE');
+      settings.setProperty('DOCDUE_ATTACHMENT_FOLDER_ID', folderId);
+      createdFolder = true;
+    }
+
+    var createdLedger = false;
+    var ledgerId = settings.getProperty('DOCDUE_ATTACHMENT_LEDGER_ID');
+    var ledger = null;
+    if (validDriveId_(ledgerId)) {
+      try {
+        ledger = Drive.Files.get(ledgerId, { fields: 'mimeType,ownedByMe,shared,trashed' });
+        if (ledger.mimeType !== 'application/vnd.google-apps.spreadsheet' || ledger.ownedByMe !== true || ledger.shared !== false || ledger.trashed) {
+          ledger = null;
+        } else {
+          var existingSheet = SpreadsheetApp.openById(ledgerId).getSheetByName('Attachments');
+          if (!existingSheet || JSON.stringify(existingSheet.getRange(1, 1, 1, ATTACHMENT_LEDGER_HEADER_.length).getValues()[0]) !== JSON.stringify(ATTACHMENT_LEDGER_HEADER_)) {
+            ledger = null;
+          }
+        }
+      } catch (_) {
+        ledger = null;
+      }
+    }
+    if (!ledger) {
+      ledgerId = Drive.Files.create({ name: 'DocDue Attachment Ledger', mimeType: 'application/vnd.google-apps.spreadsheet' }, null, { fields: 'id' }).id;
+      if (!validDriveId_(ledgerId)) rejectAttachment_('ATTACHMENT_UNAVAILABLE');
+      var ledgerBook = SpreadsheetApp.openById(ledgerId);
+      var sheet = ledgerBook.getSheetByName('Attachments');
+      if (!sheet) {
+        var sheets = ledgerBook.getSheets();
+        sheet = sheets && sheets.length ? sheets[0].setName('Attachments') : ledgerBook.insertSheet('Attachments');
+      }
+      sheet.getRange(1, 1, 1, ATTACHMENT_LEDGER_HEADER_.length).setValues([ATTACHMENT_LEDGER_HEADER_]);
+      SpreadsheetApp.flush();
+      settings.setProperty('DOCDUE_ATTACHMENT_LEDGER_ID', ledgerId);
+      createdLedger = true;
+    }
+
+    var result = { ok: true, folderId: folderId, ledgerId: ledgerId, createdFolder: createdFolder, createdLedger: createdLedger };
+    console.log(JSON.stringify(result));
+    return result;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function sameMac_(expected, supplied) {
   if (supplied.length !== expected.length) return false;
   var diff = 0;
@@ -45,7 +109,9 @@ function sameMac_(expected, supplied) {
 }
 
 function openAttachmentBook_(settings) {
-  var book = SpreadsheetApp.openById(settings.getProperty('SPREADSHEET_ID'));
+  var spreadsheetId = settings.getProperty('SPREADSHEET_ID');
+  if (!validDriveId_(spreadsheetId)) rejectAttachment_('CONFIG_REQUIRED');
+  var book = SpreadsheetApp.openById(spreadsheetId);
   var owner = book.getOwner();
   var ownerEmail = owner && owner.getEmail().toLowerCase();
   if (!ownerEmail || ownerEmail !== Session.getEffectiveUser().getEmail().toLowerCase()) rejectAttachment_('CONFIG_REQUIRED');
@@ -86,7 +152,7 @@ function saveAttachmentFile_(settings, folderId, request) {
     } else {
       fileId = Drive.Files.generateIds({ count: 1, space: 'drive', type: 'files' }).ids[0];
       if (!validDriveId_(fileId)) rejectAttachment_('ATTACHMENT_UNAVAILABLE');
-      sheet.appendRow([request.requestId, request.actor, request.fingerprint, fileId, new Date()]);
+      sheet.appendRow([safeLedgerText_(request.requestId), safeLedgerText_(request.actor), safeLedgerText_(request.fingerprint), safeLedgerText_(fileId), new Date()]);
       SpreadsheetApp.flush();
     }
     var file = lookupAttachmentFile_(fileId);
@@ -116,7 +182,16 @@ function readAttachmentFile_(folderId, fileId) {
   if (!privateAttachmentFile_(file, folderId)) rejectAttachment_('NOT_FOUND');
   var size = Number(file.size);
   if (!Number.isSafeInteger(size) || size < 1 || size > ATTACHMENT_LIMIT_) rejectAttachment_('ATTACHMENT_UNAVAILABLE');
-  var bytes = DriveApp.getFileById(fileId).getBlob().getBytes();
+  var response = UrlFetchApp.fetch(
+    'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(fileId) + '?alt=media',
+    {
+      method: 'get',
+      headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+      muteHttpExceptions: true
+    }
+  );
+  if (response.getResponseCode() !== 200) rejectAttachment_('ATTACHMENT_UNAVAILABLE');
+  var bytes = response.getContent();
   if (bytes.length !== size) rejectAttachment_('ATTACHMENT_UNAVAILABLE');
   return { base64: Utilities.base64Encode(bytes) };
 }
@@ -212,6 +287,11 @@ function hasWordEntries_(bytes) {
     return offset === end && types && document;
   }
   return false;
+}
+
+function safeLedgerText_(value) {
+  var text = String(value);
+  return /^[\s'=+\-@]|^(?:true|false|\d+(?:\.\d+)?(?:e[+-]?\d+)?%?|\d{1,4}[\/-]\d{1,2}(?:[\/-]\d{1,4})?|\d{1,2}:\d{2}(?::\d{2})?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[\s\/-]+\d+)$/i.test(text) ? "'" + text : text;
 }
 
 function rejectAttachment_(code) {

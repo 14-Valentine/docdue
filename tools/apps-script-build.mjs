@@ -47,7 +47,7 @@ export async function saveCompiledBuild({ code, digest, session }, compiler = 'e
   if (typeof session !== 'string' || !/^session-[1-9]\d{0,5}$/.test(session)) throw new Error('Choose a new session number');
   const input = await buildInput();
   if (digest !== input.digest || typeof code !== 'string' || code.length < 1000 || code.length > 2000000 || /DEMO_RECORDS|ทดสอบ UI/.test(code)) throw new Error('Invalid or outdated build; reload the build page');
-  const html = `<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DocDue</title><style>${input.css.replace(/<\/style/gi, '<\\/style')}</style><script>globalThis.DOCDUE_MODE = "live";</script></head><body><div id="root"><p style="font-family:Tahoma,sans-serif;padding:30px;color:#53657b">กำลังเปิด DocDue…</p></div><script>addEventListener("error",function(){var r=document.getElementById("root");if(r&&!r.querySelector(".app-shell,.connection-page"))r.innerHTML='<p role="alert" style="font-family:Tahoma,sans-serif;padding:30px;color:#9e3440">ไม่สามารถเปิดหน้าแอป DocDue ได้ กรุณารีเฟรชหน้าเว็บหรือติดต่อผู้ดูแล</p>';});</script><script type="module">${code.replace(/<\/script/gi, '<\\/script')}</script></body></html>`;
+  const html = `<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DocDue</title><style>${input.css.replace(/<\/style/gi, '<\\/style')}</style><script>globalThis.DOCDUE_MODE = "live";</script></head><body><div id="root"><p style="font-family:Tahoma,sans-serif;padding:30px;color:#53657b">กำลังเปิด DocDue…</p></div><script>function __docdueBootErr(){var r=document.getElementById("root");if(r&&!r.querySelector(".app-shell,.connection-page"))r.innerHTML='<p role="alert" style="font-family:Tahoma,sans-serif;padding:30px;color:#9e3440">ไม่สามารถเปิดหน้าแอป DocDue ได้ กรุณารีเฟรชหน้าเว็บหรือติดต่อผู้ดูแล</p>';}addEventListener("error",__docdueBootErr);addEventListener("unhandledrejection",__docdueBootErr);</script><script type="module">${code.replace(/<\/script/gi, '<\\/script')}</script></body></html>`;
   const files = Object.fromEntries(await Promise.all(installFiles.map(async name => [
     name, name === 'Index.html' ? html : await fs.readFile(new URL(`apps-script/${name}`, root)),
   ])));
@@ -55,7 +55,7 @@ export async function saveCompiledBuild({ code, digest, session }, compiler = 'e
     name, await fs.readFile(new URL(`apps-script/attachment-service/${name}`, root)),
   ])));
   const setup = await fs.readFile(new URL('tools/Setup.gs', root));
-  const productionCode = files['Code.gs'].toString('utf8');
+  const productionCode = files['Code.gs'].toString('utf8').replace(/\r\n/g, '\n');
   const hourDeclaration = /^var DOCDUE_TRIGGER_HOUR_ = 8;$/m;
   if (!hourDeclaration.test(productionCode)) throw new Error('Production trigger hour must be 8');
   const continuationDeclaration = /^var DOCDUE_NOTIFICATION_CONTINUE_ALL_DAY_ = true;$/m;

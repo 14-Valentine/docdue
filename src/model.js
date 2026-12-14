@@ -22,11 +22,27 @@ export function formatDocumentTitle(record) {
 }
 
 export function formatBudget(value) {
-  if (value === '' || value === undefined || value === null) return '';
+  if (value === '' || value === undefined || value === null || (typeof value === 'string' && !value.trim())) return '';
   const num = Number(value);
   if (!Number.isFinite(num)) return '';
   const decimals = Number.isInteger(num) ? 0 : 2;
   return new Intl.NumberFormat('th-TH', { minimumFractionDigits: decimals, maximumFractionDigits: decimals }).format(num);
+}
+
+function budgetToSatang(value) {
+  if (typeof value !== 'number' && typeof value !== 'string') return null;
+  const parts = String(value).trim().match(/^(\d+)(?:\.(\d{1,2}))?$/);
+  if (!parts) return null;
+  return BigInt(parts[1]) * 100n + BigInt((parts[2] || '').padEnd(2, '0'));
+}
+
+export function formatBudgetSatang(satang) {
+  const fraction = satang % 100n;
+  const decimals = fraction === 0n ? 0 : 2;
+  const formatter = new Intl.NumberFormat('th-TH', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+  return formatter.formatToParts(satang / 100n).map(part =>
+    part.type === 'fraction' ? String(fraction).padStart(2, '0') : part.value
+  ).join('');
 }
 
 export function daysLeft(endDate, today = DEMO_TODAY) {
@@ -91,25 +107,24 @@ export function summarizeRisks(records, readyRecipientIds = null) {
 }
 
 export function summarizeBudgets(records, today = DEMO_TODAY) {
-  let totalBudget = 0;
+  let totalBudgetSatang = 0n;
   let budgetedCount = 0;
-  let urgentBudget = 0;
+  let urgentBudgetSatang = 0n;
   let urgentBudgetedCount = 0;
   for (const record of records) {
-    if (record.budget === '' || record.budget === undefined || record.budget === null) continue;
-    const amount = Number(record.budget);
-    if (!Number.isFinite(amount)) continue;
-    totalBudget += amount;
+    const satang = budgetToSatang(record.budget);
+    if (satang === null) continue;
+    totalBudgetSatang += satang;
     budgetedCount += 1;
     if (['expired', 'soon'].includes(getStatus(record, today))) {
-      urgentBudget += amount;
+      urgentBudgetSatang += satang;
       urgentBudgetedCount += 1;
     }
   }
   return {
-    totalBudget: Math.round(totalBudget * 100) / 100,
+    totalBudgetSatang,
     budgetedCount,
-    urgentBudget: Math.round(urgentBudget * 100) / 100,
+    urgentBudgetSatang,
     urgentBudgetedCount,
     totalRecords: records.length,
   };
@@ -125,7 +140,7 @@ export function buildExpiryTimeline(records, today = DEMO_TODAY, months = 6) {
   for (let offset = 0; offset < count; offset += 1) {
     const date = new Date(Date.UTC(startYearNum, startMonthNum + offset, 1));
     const key = `${String(date.getUTCFullYear()).padStart(4, '0')}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
-    const entry = { key, shortLabel: formatExpiryMonth(key, false), label: formatExpiryMonth(key, true), count: 0, budget: 0, urgentCount: 0 };
+    const entry = { key, shortLabel: formatExpiryMonth(key, false), label: formatExpiryMonth(key, true), count: 0, budgetSatang: 0n, urgentCount: 0 };
     buckets.set(key, entry);
     ordered.push(entry);
   }
@@ -135,15 +150,12 @@ export function buildExpiryTimeline(records, today = DEMO_TODAY, months = 6) {
     if (!bucket) continue;
     bucket.count += 1;
     if (['expired', 'soon'].includes(getStatus(record, base))) bucket.urgentCount += 1;
-    if (record.budget !== '' && record.budget !== undefined && record.budget !== null) {
-      const amount = Number(record.budget);
-      if (Number.isFinite(amount)) bucket.budget = Math.round((bucket.budget + amount) * 100) / 100;
-    }
+    bucket.budgetSatang += budgetToSatang(record.budget) ?? 0n;
   }
   return ordered;
 }
 
-export function filterRecords(records, { branch = '', year = '', documentType = '', status = '', risk = '', expiryMonth = '', readyRecipientIds = null, search = '', from = '', to = '', sort = 'asc', today = DEMO_TODAY } = {}) {
+export function filterRecords(records, { branch = '', year = '', documentType = '', status = '', risk = '', expiryMonth = '', readyRecipientIds = null, search = '', from = '', to = '', dateField = 'endDate', sort = 'asc', today = DEMO_TODAY } = {}) {
   const query = search.trim().toLocaleLowerCase('th');
   return records.filter(record => {
     const recordStatus = getStatus(record, today);
@@ -151,6 +163,8 @@ export function filterRecords(records, { branch = '', year = '', documentType = 
     const recordRisk = risk ? getAlertRisks(record, readyRecipientIds) : null;
     const riskMatch = !risk || (risk === 'notify_off' ? recordRisk.notifyOff : risk === 'recipient_issue' ? recordRisk.recipientIssue : true);
     const monthMatch = !expiryMonth || (record.expiryMode !== 'undated' && typeof record.endDate === 'string' && record.endDate.slice(0, 7) === expiryMonth);
+    const dateValue = dateField === 'startDate' ? record.startDate : (record.expiryMode === 'undated' ? '' : record.endDate);
+    const dateMatch = !(from || to) || (Boolean(dateValue) && (!from || dateValue >= from) && (!to || dateValue <= to));
     return (
       (!branch || record.branch === branch) &&
       statusMatch &&
@@ -159,7 +173,7 @@ export function filterRecords(records, { branch = '', year = '', documentType = 
       (!query || `${record.companyName || ''} ${record.documentNumber || ''} ${record.name} ${record.detail}`.toLocaleLowerCase('th').includes(query)) &&
       (!year || String(startYear(record.startDate)) === String(year)) &&
       (!documentType || documentTypeKey(record.documentType) === documentTypeKey(documentType)) &&
-      (!(from || to) || (record.startDate && (!from || record.startDate >= from) && (!to || record.startDate <= to)))
+      dateMatch
     );
   }).sort((a, b) => {
     if (a.expiryMode === 'undated') return b.expiryMode === 'undated' ? 0 : 1;
@@ -178,13 +192,12 @@ export function validateRecord(record, allowedBranches = BRANCHES) {
     return 'ค่าใช้จ่าย/งบประมาณต้องเป็นตัวเลขตั้งแต่ 0 ถึง 999,999,999,999.99 และมีทศนิยมไม่เกินสองตำแหน่ง';
   }
   const name = typeof record.name === 'string' ? record.name.trim() : '';
-  const detail = typeof record.detail === 'string' ? record.detail.trim() : '';
   const companyName = typeof record.companyName === 'string' ? record.companyName.trim() : '';
   const documentNumber = typeof record.documentNumber === 'string' ? record.documentNumber.trim() : '';
   const documentType = typeof record.documentType === 'string' ? record.documentType.trim() : '';
   const location = typeof record.location === 'string' ? record.location.trim() : '';
-  if (!name || !detail || !allowedBranches.includes(record.branch)) return 'กรุณากรอกชื่อรายการ รายละเอียด และสาขาให้ครบ';
-  if (name.length > 150 || detail.length > 500 || companyName.length > 200 || documentNumber.length > 150 || documentType.length > 100 || location.length > 250) return 'ข้อความในบางช่องยาวเกินจำนวนตัวอักษรที่กำหนด';
+  if (!name || !allowedBranches.includes(record.branch)) return 'กรุณากรอกชื่อเอกสารและเลือกสาขา';
+  if (name.length > 150 || companyName.length > 200 || documentNumber.length > 150 || documentType.length > 100 || location.length > 250) return 'ข้อความในบางช่องยาวเกินจำนวนตัวอักษรที่กำหนด';
   const undated = record.expiryMode === 'undated';
   for (const value of undated ? [record.startDate].filter(Boolean) : [record.startDate, record.endDate]) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(Date.parse(`${value}T00:00:00Z`)) || new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) !== value) return 'กรุณาระบุวันที่ให้ถูกต้อง';
@@ -199,7 +212,7 @@ export function validateRecord(record, allowedBranches = BRANCHES) {
   if (record.endDate < record.startDate) return 'วันสิ้นสุดต้องไม่น้อยกว่าวันเริ่มต้น';
   if (!Array.isArray(record.reminderDays) || record.reminderDays.length > 100 || record.reminderDays.some(day => !isReminderDay(day))) return 'รอบแจ้งเตือนต้องเป็นจำนวนเต็มตั้งแต่ 0 ขึ้นไป และเลือกได้สูงสุด 100 รอบ';
   if (record.notify && !record.reminderDays.length) return 'กรุณาเลือกรอบแจ้งเตือนอย่างน้อย 1 รอบ';
-  if (record.notify && !record.recipientIds.length) return 'กรุณาเลือกผู้รับแจ้งเตือนอย่างน้อย 1 คน';
+  if (record.notify && (!Array.isArray(record.recipientIds) || !record.recipientIds.length)) return 'กรุณาเลือกผู้รับแจ้งเตือนอย่างน้อย 1 คน';
   return '';
 }
 
