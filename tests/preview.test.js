@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { readFile, readdir } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolvePreviewPath, isAllowedHost, createPreviewServer, injectBeforeModule, parseRequestUrl } from '../tools/preview.mjs';
@@ -107,9 +109,14 @@ test('repository hygiene removes remote font imports and ignores local deploymen
   assert.doesNotMatch(css, /@import\s+url\(['"]https:\/\/fonts\.googleapis\.com/);
   const ignore = await readFile(new URL('../.gitignore', import.meta.url), 'utf8');
   assert.match(ignore, /apps-script\/deployment\.json/);
+  assert.match(ignore, /apps-script\/script-properties\.json/);
   assert.match(ignore, /outputs\/qa-local-\*\//);
-  const playwrightFiles = await readdir(new URL('../.playwright-mcp/', import.meta.url)).catch(() => []);
-  assert.equal(playwrightFiles.some(name => /\.(log|yml)$/i.test(name)), false);
+  assert.match(ignore, /\.playwright-mcp\//);
+  assert.match(ignore, /^\*\.log$/m);
+  if (existsSync(resolve(root, '.git'))) {
+    const tracked = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }).split(/\r?\n/).filter(Boolean);
+    assert.equal(tracked.some(file => file.startsWith('.playwright-mcp/') || /\.log$/i.test(file)), false);
+  }
 });
 
 test('Apps Script build inlines minified CSS without remote imports', async () => {

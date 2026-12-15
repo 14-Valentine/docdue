@@ -33,8 +33,14 @@ function environment({ email = 'owner@example.com', effective = email, propertie
     HtmlService: { createHtmlOutputFromFile: fileName => ({ fileName, setTitle() { return this; }, addMetaTag() { return this; } }), createHtmlOutput: html => ({ html, setTitle() { return this; } }) },
     ScriptApp: {
       EventType: { CLOCK: 'CLOCK' },
-      getProjectTriggers: () => [...triggers],
-      deleteTrigger: trigger => triggers.splice(triggers.indexOf(trigger), 1),
+      getProjectTriggers: () => {
+        const currentEmail = context.Session.getEffectiveUser().getEmail();
+        return triggers.filter(trigger => !trigger.ownerEmail || trigger.ownerEmail === currentEmail);
+      },
+      deleteTrigger: trigger => {
+        const index = triggers.indexOf(trigger);
+        if (index !== -1) triggers.splice(index, 1);
+      },
       newTrigger: handler => {
         const trigger = { getUniqueId: () => trigger.uid, getHandlerFunction: () => handler, getEventType: () => 'CLOCK' };
         return {
@@ -43,7 +49,7 @@ function environment({ email = 'owner@example.com', effective = email, propertie
           everyDays(days) { trigger.days = days; return this; },
           everyMinutes(minutes) { trigger.minutes = minutes; return this; },
           inTimezone(timeZone) { trigger.timeZone = timeZone; return this; },
-          create() { trigger.uid = `trigger-${nextTrigger++}`; triggers.push(trigger); return trigger; },
+          create() { trigger.uid = `trigger-${nextTrigger++}`; trigger.ownerEmail = context.Session.getEffectiveUser().getEmail(); triggers.push(trigger); return trigger; },
         };
       },
     },
@@ -85,6 +91,24 @@ function environment({ email = 'owner@example.com', effective = email, propertie
       getMaxRows: () => 1000,
       getMaxColumns: () => 26,
       insertRowsAfter() {},
+      getDataRange: () => {
+        const rows = tables[name];
+        let last = 0;
+        for (let index = rows.length; index > 0; index--) {
+          if (Array.isArray(rows[index - 1]) && rows[index - 1].some(value => value !== '' && value !== null && value !== undefined)) { last = index; break; }
+        }
+        if (!last) return { getValues: () => [] };
+        let width = 0;
+        for (let index = 0; index < last; index++) {
+          const row = rows[index] || [];
+          for (let col = row.length; col > 0; col--) {
+            if (row[col - 1] !== '' && row[col - 1] !== null && row[col - 1] !== undefined) { width = Math.max(width, col); break; }
+          }
+        }
+        return {
+          getValues: () => rows.slice(0, last).map(row => Array.from({ length: width }, (_, index) => (row && row[index] !== undefined ? row[index] : ''))),
+        };
+      },
       getRange: (row, column, height, width) => ({
         getValues: () => tables[name].slice(row - 1, row - 1 + height).map(values => values.slice(column - 1, column - 1 + width)),
         clearContent() { clears.push({ name, row, height }); tables[name].splice(row - 1, height); },
@@ -97,6 +121,7 @@ function environment({ email = 'owner@example.com', effective = email, propertie
               target[column - 1 + index] = typeof value === 'string' && value.startsWith("'") ? value.slice(1) : value;
             });
           });
+          context.afterWrite?.(name, row);
         },
       }),
     };
@@ -197,7 +222,7 @@ test('invalid and duplicate records never silently become a healthy zero', () =>
 });
 test('only authorized bootstrap, document, recipient, and email operations are public', () => {
   const publicFunctions = [...source.matchAll(/^function (\w+)\(/gm)].map(match => match[1]).filter(name => !name.endsWith('_'));
-  assert.deepEqual(publicFunctions, ['doGet', 'getBootstrap', 'saveDocument', 'openDocumentAttachment', 'renewDocument', 'listArchivedDocuments', 'getDocumentHistory', 'closeDocument', 'saveRecipient', 'sendEmailTest']);
+  assert.deepEqual(publicFunctions, ['doGet', 'getBootstrap', 'getSystemHealth', 'saveDocument', 'openDocumentAttachment', 'renewDocument', 'listArchivedDocuments', 'getDocumentHistory', 'closeDocument', 'saveRecipient', 'sendEmailTest']);
 });
 
 test('the owner service stores attachments once and denies the same Editor after revocation', async () => {
@@ -228,8 +253,12 @@ test('the owner service stores attachments once and denies the same Editor after
   context.Utilities = utilities;
   const sheet = {
     getLastRow: () => entries.length,
-    getRange: (row, _column, _height, width) => ({
+    getRange: (row, column, _height, width) => ({
       getValues: () => [entries[row - 1].slice(0, width)],
+      setValues: values => values.forEach((vals, offset) => {
+        const target = entries[row - 1 + offset] ||= [];
+        vals.forEach((value, index) => { target[column - 1 + index] = value; });
+      }),
       createTextFinder: id => ({ matchEntireCell: () => ({ findNext: () => {
         const index = entries.findIndex(entry => entry[0] === id);
         return index === -1 ? null : { getRow: () => index + 1 };
@@ -264,6 +293,12 @@ test('the owner service stores attachments once and denies the same Editor after
         creates++;
         files.set(file.id, { ...file, size: String(bytes.length), ownedByMe: true, shared: false, bytes });
         if (creates === 1) throw Error('temporary failure after the Drive write');
+      },
+      update: (metadata, id) => {
+        const file = files.get(id);
+        if (!file) throw Error('missing');
+        Object.assign(file, metadata);
+        return { id, ...metadata };
       },
     } },
     ScriptApp: { getOAuthToken: () => 'fixture-oauth-token' },
@@ -317,10 +352,14 @@ test('the owner service stores attachments once and denies the same Editor after
   assert.equal(JSON.parse(service.doPost({ postData: { contents: JSON.stringify(unsigned) } }).getContentText()).code, 'ACCESS_DENIED');
   const stale = context.saveDocument({ ...request, requestId: requestId(2), record: draft({ id: doc.id, revision: 2 }) });
   assert.equal(stale.error.code, 'CONFLICT');
-  assert.equal(creates, 1);
+  assert.equal(creates, 2);
+  const rolledBackFile = Array.from(files.values()).find(file => file.name === 'contract.pdf' && file.trashed);
+  assert.ok(rolledBackFile);
+  assert.equal(entries.some(entry => entry[0] === requestId(2) && entry[3] === ''), true);
   const removed = context.saveDocument({ requestId: requestId(3), record: draft({ id: doc.id, revision: 1 }), attachment: { action: 'remove' } });
-  assert.equal(removed.data.records[0].attachment, null);
-  assert.equal(files.size, 1);
+  assert.equal(removed.data.record.attachment, null);
+  assert.equal(Array.from(files.values()).filter(file => file.name && !file.trashed).length, 1);
+  assert.equal(entries.length, 3);
   editors.length = 0;
   assert.equal(context.getBootstrap().error.code, 'ACCESS_DENIED');
   assert.equal(context.openDocumentAttachment({ id: doc.id }).error.code, 'ACCESS_DENIED');
@@ -377,8 +416,12 @@ test('attachment rollback trashes the uploaded file and removes its ledger row i
   let trashed = false;
   const ledgerSheet = {
     getLastRow: () => entries.length,
-    getRange: (row, _column, _height, width) => ({
+    getRange: (row, column, _height, width) => ({
       getValues: () => [entries[row - 1].slice(0, width)],
+      setValues: values => values.forEach((vals, offset) => {
+        const target = entries[row - 1 + offset] ||= [];
+        vals.forEach((value, index) => { target[column - 1 + index] = value; });
+      }),
       createTextFinder: id => ({ matchEntireCell: () => ({ findNext: () => {
         const index = entries.findIndex(entry => entry[0] === id);
         return index === -1 ? null : { getRow: () => index + 1 };
@@ -410,9 +453,14 @@ test('attachment rollback trashes the uploaded file and removes its ledger row i
   assert.equal(first.removed, true);
   assert.equal(first.fileId, 'file-1');
   assert.equal(trashed, true);
-  assert.equal(deletedRow, 2);
+  assert.equal(deletedRow, -1);
+  assert.equal(entries.length, 2);
+  assert.equal(entries[1][0], ledgerRequestId);
+  assert.equal(entries[1][3], '');
   const second = service.rollbackAttachment_(service.PropertiesService.getScriptProperties(), 'folder', { requestId: ledgerRequestId, actor: 'second@example.com', fingerprint });
   assert.equal(second.removed, false);
+  assert.equal(entries.length, 2);
+  assert.equal(entries[1][3], '');
 });
 
 test('attachment-service nonce claims are single-use and only skip enforcement when CacheService is absent', async () => {
@@ -431,6 +479,15 @@ test('attachment-service nonce claims are single-use and only skip enforcement w
   const withoutCache = {};
   vm.runInNewContext(serviceSource, withoutCache);
   assert.equal(withoutCache.claimAttachmentNonce_('30000000-0000-4000-8000-000000000000'), true);
+  for (const CacheService of [
+    { getScriptCache: () => { throw new Error('cache unavailable'); } },
+    { getScriptCache: () => null },
+    null,
+  ]) {
+    const failing = { CacheService };
+    vm.runInNewContext(serviceSource, failing);
+    assert.throws(() => failing.claimAttachmentNonce_('30000000-0000-4000-8000-000000000000'), error => error.safeCode === 'ATTACHMENT_UNAVAILABLE');
+  }
 });
 
 test('attachment nonce claims serialize interleaved doPost replays so only the first claim succeeds', async () => {
@@ -630,7 +687,7 @@ test('Apps Script manifest keeps the application private by default and exposes 
   assert.ok(!manifest.oauthScopes.some(scope => /drive/.test(scope)));
   assert.deepEqual(manifest.urlFetchWhitelist, ['https://script.google.com/macros/s/']);
   const { context, reads, mailCalls, writes } = environment({ email: '' });
-  for (const result of [context.getBootstrap(), context.saveDocument({}), context.renewDocument({}), context.getDocumentHistory('doc-1'), context.closeDocument({}), context.saveRecipient({}), context.sendEmailTest({})]) {
+  for (const result of [context.getBootstrap(), context.getSystemHealth(), context.saveDocument({}), context.renewDocument({}), context.getDocumentHistory('doc-1'), context.closeDocument({}), context.saveRecipient({}), context.sendEmailTest({})]) {
     assert.equal(result.error.code, 'ACCESS_DENIED');
   }
   assert.equal(reads(), 0);
@@ -698,7 +755,7 @@ test('an Editor can configure recipients and save notifications without becoming
     emailAction: 'set', email: 'recipient@example.com',
   });
   assert.equal(recipient.ok, true, JSON.stringify(recipient));
-  const recipientId = recipient.data.recipientSettings[0].id;
+  const recipientId = recipient.data.recipient.id;
   const saved = context.saveDocument({ requestId: requestId(900), record: draft({ notify: true, recipientIds: [recipientId] }) });
   assert.equal(saved.ok, true, JSON.stringify(saved));
   assert.equal(context.getBootstrap().data.isOwner, false);
@@ -712,32 +769,34 @@ test('recipient settings save emails only server-side, update by request ID, and
   const create = { requestId: requestId(900), name: 'ผู้รับ A', active: true, emailAction: 'set', email: recipientEmail };
   const first = context.saveRecipient(create);
   assert.equal(first.ok, true);
-  assert.equal(first.data.recipientSettings.length, 1);
-  assert.equal(first.data.recipientSettings[0].emailConfigured, true);
-  assert.match(first.data.recipientSettings[0].version, /^[0-9a-f]{64}$/);
+  assert.equal(first.data.operation, 'recipient-create');
+  assert.equal(first.data.recipient.emailConfigured, true);
+  assert.match(first.data.recipient.version, /^[0-9a-f]{64}$/);
   assert.ok(!JSON.stringify(first).includes(recipientEmail));
   assert.ok(!JSON.stringify(tables.AuditLog).includes(recipientEmail));
   assert.equal(Object.keys(properties).some(key => key.startsWith('PENDING_RECIPIENT_')), false);
   assert.equal(tables.Recipients.length, 2);
   const repeated = context.saveRecipient(create);
   assert.equal(repeated.ok, true, JSON.stringify(repeated));
-  assert.equal(repeated.data.recipientSettings.length, 1);
+  assert.equal(repeated.data.recipient.id, first.data.recipient.id);
+  assert.equal(repeated.data.recipient.version, first.data.recipient.version);
   assert.equal(tables.Recipients.length, 2);
   assert.equal(context.saveRecipient({ ...create, name: 'ผู้รับ B' }).error.code, 'REQUEST_REUSED');
-  const recipientId = first.data.recipientSettings[0].id;
-  const update = { requestId: requestId(901), id: recipientId, version: first.data.recipientSettings[0].version, name: 'ผู้รับ A', active: false, emailAction: 'keep' };
+  const recipientId = first.data.recipient.id;
+  const update = { requestId: requestId(901), id: recipientId, version: first.data.recipient.version, name: 'ผู้รับ A', active: false, emailAction: 'keep' };
   const updated = context.saveRecipient(update);
   assert.equal(updated.ok, true);
-  assert.equal(updated.data.recipients.length, 0);
-  assert.equal(updated.data.recipientSettings[0].active, false);
-  assert.notEqual(updated.data.recipientSettings[0].version, update.version);
+  assert.equal(updated.data.operation, 'recipient-update');
+  assert.equal(updated.data.recipient.active, false);
+  assert.notEqual(updated.data.recipient.version, update.version);
+  assert.equal(context.getBootstrap().data.recipients.length, 0);
   assert.equal(context.saveRecipient(update).ok, true);
-  assert.equal(context.saveRecipient({ ...update, version: updated.data.recipientSettings[0].version }).error.code, 'REQUEST_REUSED');
+  assert.equal(context.saveRecipient({ ...update, version: updated.data.recipient.version }).error.code, 'REQUEST_REUSED');
   assert.ok(!JSON.stringify(updated).includes(recipientEmail));
   assert.ok(!JSON.stringify(tables.AuditLog).includes(recipientEmail));
-  const clearEmail = context.saveRecipient({ requestId: requestId(913), id: recipientId, version: updated.data.recipientSettings[0].version, name: 'ผู้รับ A', active: false, emailAction: 'clear' });
+  const clearEmail = context.saveRecipient({ requestId: requestId(913), id: recipientId, version: updated.data.recipient.version, name: 'ผู้รับ A', active: false, emailAction: 'clear' });
   assert.equal(clearEmail.ok, true);
-  assert.equal(clearEmail.data.recipientSettings[0].emailConfigured, false);
+  assert.equal(clearEmail.data.recipient.emailConfigured, false);
 });
 
 test('recipient emails are validated, case-insensitively unique, and omitted from browser and audit summaries', () => {
@@ -748,7 +807,7 @@ test('recipient emails are validated, case-insensitively unique, and omitted fro
   });
   assert.equal(first.ok, true, JSON.stringify(first));
   assert.equal(tables.Recipients[1][6], 'Alert@example.com');
-  assert.equal(first.data.recipientSettings[0].emailConfigured, true);
+  assert.equal(first.data.recipient.emailConfigured, true);
   assert.ok(!JSON.stringify(first).includes('Alert@example.com'));
   assert.ok(!JSON.stringify(tables.AuditLog).includes('Alert@example.com'));
 
@@ -1152,15 +1211,17 @@ test('create, edit by ID after reordering/blank rows, and close preserve history
   const original=first.data.records[0];
   assert.equal(original.revision,1);
   assert.deepEqual(Array.from(original.reminderDays),[30,7]);
-  const second=save(context,2,draft({name:'อีกเอกสาร', documentNumber:'DOC-200'})).data.records[1];
+  const second=save(context,2,draft({name:'อีกเอกสาร', documentNumber:'DOC-200'})).data.record;
   tables.Documents.splice(1,0,tables.Documents.pop(), Array(17).fill(''));
   const edit=save(context,3,{...original,name:'ชื่อแก้ไข'});
   assert.equal(edit.ok,true);
+  assert.equal(edit.data.record.revision,2);
   assert.equal(edit.data.records.find(r=>r.id===original.id).revision,2);
-  assert.equal(edit.data.records.find(r=>r.id===second.id).name,'อีกเอกสาร');
+  assert.equal(context.getBootstrap().data.records.find(r=>r.id===second.id).name,'อีกเอกสาร');
   const closed=context.closeDocument({requestId:requestId(4), id:original.id, revision:2, closeNote:'Replaced by new policy'});
   assert.equal(closed.ok,true);
-  assert.equal(closed.data.records.length,1);
+  assert.equal(closed.data.removedId,original.id);
+  assert.equal(closed.data.records.length,0);
   assert.equal(tables.Documents.find(r=>r[0]===original.id)[11],'archived');
   assert.equal(tables.AuditLog.length,5);
   assert.equal(tables.AuditLog[4][2],'close');
@@ -1171,17 +1232,17 @@ test('report fields stay with the correct term and closing requires a replay-saf
   const fields = { documentType: '  Permit ', location: ' อาคาร A ', budget: 0 };
   assert.equal(save(context, 1, draft({ ...fields, budget: 1.234 })).error.code, 'VALIDATION_FAILED');
   const created = save(context, 2, draft(fields)).data;
-  const original = created.records[0];
+  const original = created.record;
   assert.equal(original.documentType, 'Permit');
   assert.equal(original.location, 'อาคาร A');
   assert.equal(original.budget, 0);
-  assert.deepEqual(Array.from(created.documentTypes), ['Permit']);
-  const edited = save(context, 3, { ...original, budget: 950.5 }).data.records[0];
+  assert.deepEqual(Array.from(context.getBootstrap().data.documentTypes), ['Permit']);
+  const edited = save(context, 3, { ...original, budget: 950.5 }).data.record;
   assert.equal(edited.budget, 950.5);
   const next = context.renewDocument({
     requestId: requestId(4), id: edited.id, revision: edited.revision,
     record: { ...edited, endDate: '2028-06-05', location: 'อาคาร B' },
-  }).data.records[0];
+  }).data.record;
   assert.equal(next.documentType, 'Permit');
   assert.equal(next.location, 'อาคาร B');
   assert.equal(next.budget, 950.5);
@@ -1203,7 +1264,7 @@ test('report fields stay with the correct term and closing requires a replay-saf
 test('document numbers are unique across series, including archived and previous terms', () => {
   const { context, writes } = environment();
   const first = save(context, 1, draft()).data.records[0];
-  const second = save(context, 2, draft({ documentNumber: 'DOC-200' })).data.records[1];
+  const second = save(context, 2, draft({ documentNumber: 'DOC-200' })).data.record;
   const writeCount = writes.length;
   const duplicate = 'DUPLICATE_DOCUMENT_NUMBER';
   assert.equal(save(context, 3, draft({ branch: 'นวนคร', documentNumber: ' doc-100 ' })).error.code, duplicate);
@@ -1271,11 +1332,11 @@ test('save and renew retain inactive selections only with notifications off', ()
     }
     const retained = mutate(952, { notify: false });
     assert.equal(retained.ok, true, JSON.stringify(retained));
-    assert.equal(retained.data.records[0].notify, false);
-    assert.deepEqual(Array.from(retained.data.records[0].recipientIds), ['person-1']);
-    assert.equal(retained.data.recipients.length, 0);
-    assert.equal(retained.data.recipientSettings[0].active, false);
-    const current = retained.data.records[0];
+    assert.equal(retained.data.record.notify, false);
+    assert.deepEqual(Array.from(retained.data.record.recipientIds), ['person-1']);
+    assert.equal(context.getBootstrap().data.recipients.length, 0);
+    assert.equal(context.getBootstrap().data.recipientSettings[0].active, false);
+    const current = retained.data.record;
     const cleared = save(context, 953, { ...current, recipientIds: [] });
     assert.equal(cleared.ok, true);
     assert.deepEqual(Array.from(cleared.data.records[0].recipientIds), []);
@@ -1300,7 +1361,7 @@ test('formula-like and quote-prefixed names stay literal after write and readbac
   for(const [i,name] of ["=IMPORTXML(\"https://example.com\",\"//x\")",'+SUM(1,2)',"'quoted",'@text','-text'].entries()) {
     const result=save(context,i+1,draft({name, documentNumber: ''}));
     assert.equal(result.ok,true);
-    assert.equal(result.data.records[i].name,name);
+    assert.equal(result.data.record.name,name);
   }
 });
 
@@ -2013,7 +2074,7 @@ test('disabling or changing a recipient cannot redirect an unresolved email or d
     assert.equal(rows().find(job => job.recipientId === 'person-1' && job.milestoneDays === 7).status, 'cancelled');
     run('2027-05-30T01:14:59Z');
     if (change === 'disable') {
-      const settings = edited.data.recipientSettings[0];
+      const settings = edited.data.recipient;
       assert.equal(context.saveRecipient({ requestId: requestId(702), id: settings.id, version: settings.version, name: settings.name, active: true, emailAction: 'keep' }).ok, true);
       run('2027-05-31T01:15:00Z');
     }
@@ -2367,7 +2428,8 @@ test('a pending create waits at capacity and commits once when space returns', (
   assert.equal(replay.error.table, 'Documents');
   tables.Documents.splice(1, 1);
   assert.equal(context.getBootstrap().data.records.length, 2);
-  assert.equal(save(context, 2, pendingDraft).data.records.length, 2);
+  assert.equal(save(context, 2, pendingDraft).data.records.length, 1);
+  assert.equal(save(context, 2, pendingDraft).data.record.name, 'Pending');
   assert.equal(tables.AuditLog[2][2], 'create');
   assert.equal(tables.Documents.length, 10001);
 });
@@ -2439,7 +2501,7 @@ test('reminder processing reuses document conflict reads only inside each lock',
     };
     run();
     assert.equal(mailCalls.length, count);
-    assert.ok(reads.AuditLog <= 2, `Expected batched AuditLog reads, got ${reads.AuditLog}`);
+    assert.ok((reads.AuditLog || 0) <= 2, `Expected batched AuditLog reads, got ${reads.AuditLog}`);
     if (count === 1) assert.ok(Object.values(reads).reduce((a, b) => a + b, 0) < 9);
   }
 });
@@ -2601,7 +2663,7 @@ test('writeObject_ prefixes all text columns so Google Sheets never coerces nume
   assert.ok(archived.data.records[0].closedAt);
   const recipient = context.saveRecipient({ requestId: requestId(972), name: '0042', active: true, emailAction: 'set', email: 'num@example.com' });
   assert.equal(recipient.ok, true, JSON.stringify(recipient));
-  assert.equal(recipient.data.recipientSettings[0].name, '0042');
+  assert.equal(recipient.data.recipient.name, '0042');
   assert.equal(tables.Documents.length, 2);
 });
 
@@ -2834,7 +2896,7 @@ test('attachment upload/download releases ScriptLock during HTTP fetch, renewal 
 test('attachment rollback only trashes files before the durable journal, never after a document commit', async () => {
   const serviceSource = await fs.readFile(new URL('../apps-script/attachment-service/Code.gs', import.meta.url), 'utf8');
   const secret = 'cd'.repeat(32);
-  const { context } = environment({
+  const { context, tables } = environment({
     properties: {
       DOCDUE_ATTACHMENT_SERVICE_URL: 'https://script.google.com/macros/s/fixture/exec',
       DOCDUE_ATTACHMENT_SERVICE_SECRET: secret,
@@ -2854,8 +2916,12 @@ test('attachment rollback only trashes files before the durable journal, never a
   let nextFile = 0;
   const ledgerSheet = {
     getLastRow: () => entries.length,
-    getRange: (row, _column, _height, width) => ({
+    getRange: (row, column, _height, width) => ({
       getValues: () => [entries[row - 1].slice(0, width)],
+      setValues: values => values.forEach((vals, offset) => {
+        const target = entries[row - 1 + offset] ||= [];
+        vals.forEach((value, index) => { target[column - 1 + index] = value; });
+      }),
       createTextFinder: id => ({ matchEntireCell: () => ({ findNext: () => {
         const index = entries.findIndex(entry => entry[0] === id);
         return index === -1 ? null : { getRow: () => index + 1 };
@@ -2952,67 +3018,89 @@ test('attachment rollback only trashes files before the durable journal, never a
   assert.equal(duplicateFile.trashed, true);
   assert.equal(ledgerFileIds().includes(duplicateFile.id), false);
 
-  // Failure after the durable journal (bootstrap_ returns ok:false) keeps the committed file and row.
-  const realBootstrap = context.bootstrap_;
-  context.bootstrap_ = () => ({ ok: false, error: { code: 'READ_FAILED', message: 'read failed after commit' } });
-  const committedRequest = {
+  // Failure on setValues AFTER the pending AuditLog row is persisted must keep the uploaded file and ledger row.
+  const setValuesRequest = {
     requestId: requestId(1206),
-    record: draft({ documentNumber: 'DOC-OK', name: 'Committed during read failure' }),
+    record: draft({ documentNumber: 'DOC-OK', name: 'Committed after setValues timeout' }),
     attachment: { action: 'replace', name: 'committed.pdf', base64: pdf },
   };
-  const readFailed = context.saveDocument(committedRequest);
-  assert.equal(readFailed.ok, false);
-  assert.equal(readFailed.error.code, 'READ_FAILED');
+  context.afterWrite = (name, row) => {
+    if (name === 'AuditLog' && tables.AuditLog[row - 1]?.[0] === setValuesRequest.requestId) {
+      context.afterWrite = undefined;
+      throw new Error('setValues timeout after the pending row persisted');
+    }
+  };
+  const setValuesTimedOut = context.saveDocument(setValuesRequest);
+  assert.equal(setValuesTimedOut.ok, false);
+  assert.equal(setValuesTimedOut.error.code, 'WRITE_FAILED');
+  assert.equal(tables.AuditLog.find(row => row[0] === setValuesRequest.requestId)[2], 'pending:create');
   const committedFile = storedFiles().find(file => file.name === 'committed.pdf');
   assert.ok(committedFile);
   assert.notEqual(committedFile.trashed, true);
   assert.ok(ledgerFileIds().includes(committedFile.id));
-  context.bootstrap_ = realBootstrap;
-  assert.ok(context.getBootstrap().data.records.some(record => record.name === 'Committed during read failure'));
-  assert.equal(context.saveDocument(committedRequest).ok, true);
+  assert.equal(context.getBootstrap().ok, true);
+  assert.equal(tables.AuditLog.find(row => row[0] === setValuesRequest.requestId)[2], 'create');
+  assert.ok(context.getBootstrap().data.records.some(record => record.name === 'Committed after setValues timeout'));
+  const retriedSetValues = context.saveDocument(setValuesRequest);
+  assert.equal(retriedSetValues.ok, true);
+  assert.equal(retriedSetValues.data.record.id, tables.AuditLog.find(row => row[0] === setValuesRequest.requestId)[1]);
   assert.notEqual(committedFile.trashed, true);
   assert.ok(ledgerFileIds().includes(committedFile.id));
 
-  // Failure after the durable journal (bootstrap_ throws) also keeps the committed file and row.
-  context.bootstrap_ = () => { throw new Error('bootstrap crashed after commit'); };
-  const thrownRequest = {
+  // Failure on SpreadsheetApp.flush() after the pending AuditLog row persisted also preserves the file and journal.
+  const flushRequest = {
     requestId: requestId(1207),
-    record: draft({ documentNumber: 'DOC-THROW', name: 'Committed during crash' }),
+    record: draft({ documentNumber: 'DOC-THROW', name: 'Committed after flush timeout' }),
     attachment: { action: 'replace', name: 'committed-throw.pdf', base64: pdf },
   };
-  const crashed = context.saveDocument(thrownRequest);
-  assert.equal(crashed.ok, false);
-  assert.equal(crashed.error.code, 'WRITE_FAILED');
+  const originalFlush = context.SpreadsheetApp.flush;
+  context.SpreadsheetApp.flush = () => {
+    if (tables.AuditLog.some(row => row[0] === flushRequest.requestId && row[2] === 'pending:create')) {
+      context.SpreadsheetApp.flush = originalFlush;
+      throw new Error('flush timeout after the pending row persisted');
+    }
+  };
+  const flushTimedOut = context.saveDocument(flushRequest);
+  assert.equal(flushTimedOut.ok, false);
+  assert.equal(flushTimedOut.error.code, 'WRITE_FAILED');
+  assert.equal(tables.AuditLog.find(row => row[0] === flushRequest.requestId)[2], 'pending:create');
   const throwFile = storedFiles().find(file => file.name === 'committed-throw.pdf');
   assert.ok(throwFile);
   assert.notEqual(throwFile.trashed, true);
   assert.ok(ledgerFileIds().includes(throwFile.id));
-  context.bootstrap_ = realBootstrap;
-  const throwRecord = context.getBootstrap().data.records.find(record => record.name === 'Committed during crash');
+  assert.equal(context.getBootstrap().ok, true);
+  const throwRecord = context.getBootstrap().data.records.find(record => record.name === 'Committed after flush timeout');
   assert.ok(throwRecord);
+  assert.equal(tables.AuditLog.find(row => row[0] === flushRequest.requestId)[2], 'create');
+  assert.equal(context.saveDocument(flushRequest).data.record.id, throwRecord.id);
 
-  // A renewal failure after its durable journal must keep the new round's attachment too.
-  context.bootstrap_ = () => { throw new Error('renew bootstrap crashed after commit'); };
+  // A renewal flush failure after its pending journal also keeps the new round's attachment.
   const renewRequest = {
     requestId: requestId(1208),
     id: throwRecord.id,
     revision: throwRecord.revision,
-    record: draft({ endDate: '2028-06-05', name: 'Renewed during crash', documentNumber: 'DOC-THROW' }),
+    record: draft({ endDate: '2028-06-05', name: 'Renewed during flush timeout', documentNumber: 'DOC-THROW' }),
     attachment: { action: 'replace', name: 'renewed-throw.pdf', base64: pdf },
   };
-  const renewCrashed = context.renewDocument(renewRequest);
-  assert.equal(renewCrashed.ok, false);
-  assert.equal(renewCrashed.error.code, 'WRITE_FAILED');
+  context.SpreadsheetApp.flush = () => {
+    if (tables.AuditLog.some(row => row[0] === renewRequest.requestId && row[2] === 'pending:renew')) {
+      context.SpreadsheetApp.flush = originalFlush;
+      throw new Error('renew flush timeout after the pending row persisted');
+    }
+  };
+  const renewFlushed = context.renewDocument(renewRequest);
+  assert.equal(renewFlushed.ok, false);
+  assert.equal(renewFlushed.error.code, 'WRITE_FAILED');
   const renewFile = storedFiles().find(file => file.name === 'renewed-throw.pdf');
   assert.ok(renewFile);
   assert.notEqual(renewFile.trashed, true);
   assert.ok(ledgerFileIds().includes(renewFile.id));
-  context.bootstrap_ = realBootstrap;
-  const renewed = context.getBootstrap().data.records.find(record => record.name === 'Renewed during crash');
+  assert.equal(context.getBootstrap().ok, true);
+  const renewed = context.getBootstrap().data.records.find(record => record.name === 'Renewed during flush timeout');
   assert.ok(renewed);
   assert.equal(renewed.attachment.name, 'renewed-throw.pdf');
+  assert.equal(context.renewDocument(renewRequest).data.record.id, renewed.id);
 });
-
 test('bootstrap reports privacy-safe notificationHealth counts and degrades gracefully on broken NotificationJobs', () => {
   const today = '2027-05-06';
   const { context } = environment({
@@ -3640,7 +3728,7 @@ test('session-38 hardening: activeCache_ V8 proxy identity, over-limit payloadPa
   assert.equal(updated.ok, true);
   assert.equal(proxyTables.NotificationJobs[1][6], 'cancelled');
   // Must NOT return stale notificationHealth.pending === 1 from un-invalidated cache!
-  assert.equal(updated.data.notificationHealth.pending, 0);
+  assert.equal(proxyCtx.getSystemHealth().data.notificationHealth.pending, 0);
 
   // M2A: archiveOldLogs_ succeeds even when DocumentPayloadParts exceeds DOCDUE_ROW_LIMIT_ + 1
   const oldIso = new Date(now.getTime() - 400 * 24 * 60 * 60 * 1000).toISOString();
@@ -3713,4 +3801,439 @@ test('session-38 hardening: activeCache_ V8 proxy identity, over-limit payloadPa
   assert.equal(svcCtx.safeLedgerText_('Jan-2026'), "'Jan-2026");
   assert.equal(svcCtx.safeLedgerText_(' =1+1'), "' =1+1");
   assert.equal(svcCtx.safeLedgerText_('10000000-0000-4000-8000-000000000001'), '10000000-0000-4000-8000-000000000001');
+});
+
+test('save and renew return compact deltas and getSystemHealth returns lazy health', () => {
+  const { context, tables } = environment({ alter: t => {
+    t.Recipients.push(['person-1', 'ผู้รับ', '', true, '', '', 'person-1@example.com']);
+    t.NotificationJobs.push(['job-h', 'doc-1', 1, 7, 'person-1', '2027-06-05', 'pending', '', 0, '', '', '', '', '', 1, 'email']);
+  } });
+  const created = context.saveDocument({ requestId: requestId(1501), record: draft({ notify: true, recipientIds: ['person-1'] }) });
+  assert.equal(created.ok, true, JSON.stringify(created));
+  assert.equal(created.data.mode, 'live');
+  assert.equal(created.data.operation, 'create');
+  assert.equal(created.data.record.revision, 1);
+  assert.equal(created.data.records.length, 1);
+  assert.equal(created.data.revision, 1);
+  assert.equal(typeof created.data.serverTime, 'number');
+  assert.match(created.data.today, /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(created.data.branches, undefined);
+  const edited = context.saveDocument({ requestId: requestId(1502), record: { ...created.data.record, name: 'Delta edit' } });
+  assert.equal(edited.data.operation, 'update');
+  assert.equal(edited.data.record.revision, 2);
+  const renewed = context.renewDocument({ requestId: requestId(1503), id: edited.data.record.id, revision: 2, record: draft({ endDate: '2028-06-05', notify: false, recipientIds: [] }) });
+  assert.equal(renewed.data.operation, 'renew');
+  assert.equal(renewed.data.previousId, edited.data.record.id);
+  assert.equal(renewed.data.record.revision, 1);
+  assert.equal(renewed.data.records[0].id, renewed.data.record.id);
+  const closed = context.closeDocument({ requestId: requestId(1504), id: renewed.data.record.id, revision: 1, closeNote: 'Closed delta' });
+  assert.equal(closed.data.operation, 'close');
+  assert.equal(closed.data.record, null);
+  assert.deepEqual(Array.from(closed.data.records), []);
+  assert.equal(closed.data.removedId, renewed.data.record.id);
+  assert.equal(closed.data.revision, 2);
+  assert.equal(tables.NotificationJobs.length, 2);
+
+  const health = context.getSystemHealth();
+  assert.equal(health.ok, true, JSON.stringify(health));
+  assert.equal(health.data.mode, 'live');
+  assert.equal(health.data.notificationHealth.available, true);
+  assert.equal(health.data.storageHealth.available, true);
+  assert.equal(typeof health.data.serverTime, 'number');
+  assert.equal(health.data.records, undefined);
+  const denied = environment({ email: 'outsider@example.com' });
+  assert.equal(denied.context.getSystemHealth().error.code, 'ACCESS_DENIED');
+  assert.equal(denied.reads(), 0);
+});
+
+test('timezone is checked once per execution, storage health is cached then invalidated on writes, and lazy health is fresh', () => {
+  const { context } = environment();
+  const book = context.SpreadsheetApp.openById();
+  let zoneCalls = 0;
+  book.getSpreadsheetTimeZone = () => { zoneCalls += 1; return 'Asia/Bangkok'; };
+  const boot = context.getBootstrap();
+  assert.equal(boot.ok, true);
+  assert.equal(zoneCalls, 1);
+  const before = context.getSystemHealth().data.storageHealth.tables.AuditLog.used;
+  assert.equal(before, 0);
+  assert.equal(zoneCalls, 2);
+  const saved = save(context, 1601, draft());
+  assert.equal(saved.ok, true);
+  assert.equal(zoneCalls, 3);
+  const after = context.getSystemHealth().data.storageHealth.tables.AuditLog.used;
+  assert.equal(after, 1);
+  assert.equal(zoneCalls, 4);
+});
+
+test('Auto-Archive still runs once daily on a deferred (quota) notification run', () => {
+  const fixed = Date.parse('2027-05-29T01:15:00Z');
+  const oldIso = new Date(fixed - 400 * 24 * 60 * 60 * 1000).toISOString();
+  const env = reminders({
+    mailQuota: 0,
+    alter: t => { t.AuditLog.push(['audit-old-deferred', 'doc-1', 'create', '', '{}', 'owner@example.com', oldIso]); },
+  });
+  const { createdNames } = attachArchiveMock(env.context);
+  env.create();
+  env.context.installNotificationTrigger_();
+  const report = env.run();
+  assert.equal(report.status, 'deferred');
+  assert.equal(report.outcomes.deferred, 1);
+  assert.equal(env.properties.DOCDUE_ARCHIVE_LAST_CHECK, '2027-05-29');
+  assert.equal(createdNames.length, 1);
+  const second = env.run('2027-05-29T01:20:00Z');
+  assert.equal(second.status, 'deferred');
+  assert.equal(createdNames.length, 1);
+});
+
+test('stale email-test trigger properties are rejected, repaired, and queued entries expire safely', () => {
+  const first = emailTestQueueFixture();
+  assert.equal(first.context.sendEmailTest(first.request).data.queued, true);
+  const queuedKey = 'DOCDUE_EMAIL_TEST_QUEUE_' + first.request.requestId;
+  const queuedAudit = first.tables.AuditLog.find(row => row[0] === first.request.requestId);
+  first.properties.DOCDUE_EMAIL_TEST_TRIGGER_UID = 'missing-trigger-uid';
+  first.useAccount(first.editors[0]);
+  const staleRepeat = first.context.sendEmailTest({ ...first.request, statusOnly: true });
+  assert.equal(staleRepeat.error.code, 'MAIL_TEST_QUEUE_UNAVAILABLE');
+  assert.equal(first.properties[queuedKey], undefined);
+  assert.equal(first.context.sendEmailTest(first.request).error.code, 'MAIL_TEST_QUEUE_UNAVAILABLE');
+
+  const second = emailTestQueueFixture();
+  assert.equal(second.context.sendEmailTest(second.request).data.queued, true);
+  const secondKey = 'DOCDUE_EMAIL_TEST_QUEUE_' + second.request.requestId;
+  second.properties.DOCDUE_EMAIL_TEST_TRIGGER_UID = 'missing-trigger-uid';
+  second.useAccount(second.editors[1]);
+  const staleQueued = second.context.sendEmailTest({ ...second.request, requestId: requestId(989) });
+  assert.equal(staleQueued.error.code, 'MAIL_TEST_QUEUE_UNAVAILABLE');
+  assert.equal(second.properties[secondKey], undefined);
+
+  const expired = emailTestQueueFixture();
+  assert.equal(expired.context.sendEmailTest(expired.request).data.queued, true);
+  const expiredKey = 'DOCDUE_EMAIL_TEST_QUEUE_' + expired.request.requestId;
+  const entry = JSON.parse(expired.properties[expiredKey]);
+  entry.at = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+  expired.properties[expiredKey] = JSON.stringify(entry);
+  expired.useAccount(expired.editors[1]);
+  const replacement = { ...expired.request, requestId: requestId(990) };
+  const accepted = expired.context.sendEmailTest(replacement);
+  assert.equal(accepted.ok, true, JSON.stringify(accepted));
+  assert.equal(accepted.data.queued, true);
+  assert.equal(accepted.data.requestId, replacement.requestId);
+  assert.equal(expired.properties[expiredKey], undefined);
+
+  const brokenInstall = emailTestQueueFixture();
+  brokenInstall.useAccount('owner@example.com');
+  brokenInstall.properties.DOCDUE_EMAIL_TEST_TRIGGER_UID = 'stale-replace-uid';
+  brokenInstall.context.ScriptApp.newTrigger = () => { throw new Error('new trigger failed after old triggers removed'); };
+  assert.throws(() => brokenInstall.context.installEmailTestTrigger_(), { safeCode: 'NOTIFICATION_FAILED' });
+  assert.equal(brokenInstall.properties.DOCDUE_EMAIL_TEST_TRIGGER_UID, undefined);
+  assert.equal(brokenInstall.properties.DOCDUE_EMAIL_TEST_TRIGGER_HEARTBEAT, undefined);
+  assert.equal(brokenInstall.triggers.some(trigger => trigger.getHandlerFunction() === 'runEmailTestTrigger_'), false);
+  assert.ok(queuedAudit);
+});
+
+test('Editor email-test readiness uses trigger heartbeat while owner verifies real triggers', () => {
+  const heartbeatKey = 'DOCDUE_EMAIL_TEST_TRIGGER_HEARTBEAT';
+
+  // Scenario 1: Editor cannot see the owner's trigger, queues via heartbeat, and owner delivery refreshes heartbeat.
+  const delivered = emailTestQueueFixture();
+  assert.deepEqual(delivered.context.ScriptApp.getProjectTriggers(), []);
+  assert.equal(delivered.context.sendEmailTest(delivered.request).data.queued, true);
+  assert.equal(delivered.context.sendEmailTest({ ...delivered.request, statusOnly: true }).data.queued, true);
+  const previousAt = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+  delivered.properties[heartbeatKey] = JSON.stringify({ uid: delivered.properties.DOCDUE_EMAIL_TEST_TRIGGER_UID, at: previousAt });
+  delivered.useAccount('owner@example.com');
+  assert.equal(delivered.context.runEmailTestTrigger_(delivered.event).processed, 1);
+  assert.equal(delivered.mailCalls.length, 1);
+  assert.equal(delivered.tables.AuditLog[1][2], 'email-test-accepted');
+  const refreshed = JSON.parse(delivered.properties[heartbeatKey]);
+  assert.equal(refreshed.uid, delivered.properties.DOCDUE_EMAIL_TEST_TRIGGER_UID);
+  assert.ok(Date.parse(refreshed.at) > Date.parse(previousAt));
+
+  // Scenario 2: Mismatched heartbeat uid rejects Editor and deletes the stale queue entry.
+  const mismatch = emailTestQueueFixture();
+  assert.equal(mismatch.context.sendEmailTest(mismatch.request).data.queued, true);
+  mismatch.properties[heartbeatKey] = JSON.stringify({ uid: 'other-trigger-uid', at: new Date().toISOString() });
+  const mismatchRepeat = mismatch.context.sendEmailTest({ ...mismatch.request, statusOnly: true });
+  assert.equal(mismatchRepeat.error.code, 'MAIL_TEST_QUEUE_UNAVAILABLE');
+  assert.equal(mismatch.properties['DOCDUE_EMAIL_TEST_QUEUE_' + mismatch.request.requestId], undefined);
+
+  // Scenario 3: Expired heartbeat (>30 minutes) rejects Editor and deletes the stale queue entry.
+  const stale = emailTestQueueFixture();
+  assert.equal(stale.context.sendEmailTest(stale.request).data.queued, true);
+  stale.properties[heartbeatKey] = JSON.stringify({ uid: stale.properties.DOCDUE_EMAIL_TEST_TRIGGER_UID, at: new Date(Date.now() - 31 * 60 * 1000).toISOString() });
+  const staleQueued = stale.context.sendEmailTest({ ...stale.request, requestId: requestId(991) });
+  assert.equal(staleQueued.error.code, 'MAIL_TEST_QUEUE_UNAVAILABLE');
+  assert.equal(stale.properties['DOCDUE_EMAIL_TEST_QUEUE_' + stale.request.requestId], undefined);
+
+  // Scenario 4: Upgrade transition without heartbeat allows Editor queue; idle owner tick records heartbeat.
+  const upgrade = emailTestQueueFixture();
+  delete upgrade.properties[heartbeatKey];
+  assert.equal(upgrade.context.sendEmailTest(upgrade.request).data.queued, true);
+  assert.equal(upgrade.properties[heartbeatKey], undefined);
+  const idle = emailTestQueueFixture();
+  delete idle.properties[heartbeatKey];
+  idle.useAccount('owner@example.com');
+  assert.equal(idle.context.runEmailTestTrigger_(idle.event).processed, 0);
+  const recorded = JSON.parse(idle.properties[heartbeatKey]);
+  assert.equal(recorded.uid, idle.properties.DOCDUE_EMAIL_TEST_TRIGGER_UID);
+  assert.ok(Number.isFinite(Date.parse(recorded.at)));
+
+  // Scenario 5: Owner detects a deleted trigger, cleans stale UID + heartbeat, and later Editor calls are rejected.
+  const removed = emailTestQueueFixture();
+  assert.equal(removed.context.sendEmailTest(removed.request).data.queued, true);
+  removed.useAccount('owner@example.com');
+  removed.context.ScriptApp.deleteTrigger(removed.triggers.find(trigger => trigger.getHandlerFunction() === 'runEmailTestTrigger_'));
+  const ownerSend = removed.context.sendEmailTest({ ...removed.request, requestId: requestId(992) });
+  assert.equal(ownerSend.ok, true, JSON.stringify(ownerSend));
+  assert.equal(removed.properties.DOCDUE_EMAIL_TEST_TRIGGER_UID, undefined);
+  assert.equal(removed.properties[heartbeatKey], undefined);
+  removed.useAccount(removed.editors[0]);
+  const denied = removed.context.sendEmailTest({ ...removed.request, requestId: requestId(993) });
+  assert.equal(denied.error.code, 'MAIL_TEST_QUEUE_UNAVAILABLE');
+});
+
+test('recovery markers skip clean scans, self-heal on mismatch, and empty stale markers are cleared', () => {
+  const { context, tables, properties } = environment();
+  assert.equal(context.getBootstrap().ok, true);
+  assert.equal(properties.DOCDUE_RECOVERY_CLEAN_V1, '1');
+  const propStore = context.PropertiesService.getScriptProperties();
+  let enumerated = 0;
+  const originalGetProperties = propStore.getProperties;
+  context.PropertiesService = { getScriptProperties: () => ({
+    getProperty: name => properties[name],
+    setProperty: (name, value) => { properties[name] = value; },
+    deleteProperty: name => { delete properties[name]; },
+    getProperties: () => { enumerated += 1; return originalGetProperties(); },
+  }) };
+  const read = context.readTable_;
+  const readCounts = {};
+  context.readTable_ = (book, name) => { readCounts[name] = (readCounts[name] || 0) + 1; return read(book, name); };
+  assert.equal(context.getBootstrap().ok, true);
+  assert.equal(readCounts.AuditLog || 0, 0);
+  assert.equal(enumerated, 0);
+
+  context.PropertiesService = { getScriptProperties: () => propStore };
+  const created = save(context, 1700, draft());
+  assert.equal(created.ok, true);
+  const record = created.data.record;
+  assert.ok(record);
+  context.beforeWrite = name => {
+    if (name === 'Documents') {
+      context.beforeWrite = undefined;
+      throw new Error('interrupted update');
+    }
+  };
+  assert.equal(save(context, 1701, { ...record, name: 'recovered by mismatch fallback' }).ok, false);
+  assert.equal(tables.AuditLog[2][2], 'pending:update');
+  properties.DOCDUE_RECOVERY_PENDING_V1 = JSON.stringify({ requestId: 'mismatched-id', action: 'pending:create', at: '2027-05-29T00:00:00.000Z' });
+  const recovered = context.getBootstrap();
+  assert.equal(recovered.ok, true);
+  assert.equal(recovered.data.records[0].name, 'recovered by mismatch fallback');
+  assert.equal(tables.AuditLog[2][2], 'update');
+  assert.equal(properties.DOCDUE_RECOVERY_PENDING_V1, undefined);
+  assert.equal(properties.DOCDUE_RECOVERY_CLEAN_V1, '1');
+
+  const stale = environment();
+  stale.properties.DOCDUE_RECOVERY_PENDING_V1 = '{corrupt-marker';
+  stale.properties.DOCDUE_RECOVERY_CONFLICT_V1 = 'stale-conflict';
+  assert.equal(stale.context.getBootstrap().ok, true);
+  assert.equal(stale.properties.DOCDUE_RECOVERY_PENDING_V1, undefined);
+  assert.equal(stale.properties.DOCDUE_RECOVERY_CONFLICT_V1, undefined);
+  assert.equal(stale.properties.DOCDUE_RECOVERY_CLEAN_V1, '1');
+});
+
+test('DocumentPayloadParts same-lock updates target the real appended physical rows', () => {
+  const { context, tables } = environment();
+  const book = context.SpreadsheetApp.openById();
+  const auth = { email: 'owner@example.com', owner: 'owner@example.com', properties: context.PropertiesService.getScriptProperties(), book };
+  const result = context.withDatabaseLock_(auth, function (_, lockedBook) {
+    context.payloadPartsSheet_(lockedBook);
+    var index = context.payloadPartsIndex_(lockedBook);
+    var firstSpec = { key: 'h-' + '1'.repeat(64), hash: '1'.repeat(64), chunks: ['~alpha', '~beta'] };
+    var firstMarker = context.storePayloadParts_(index, firstSpec, true);
+    assert.match(firstMarker, /^docdue-parts:v1:2:/);
+    var parts = index.groups.get(firstSpec.key);
+    assert.equal(parts.get(0), 2);
+    assert.equal(parts.get(1), 3);
+    var updateSpec = { key: firstSpec.key, hash: '2'.repeat(64), chunks: ['~gamma', '~delta'] };
+    context.storePayloadParts_(index, updateSpec, true);
+    return { parts: Array.from(parts.entries()) };
+  });
+  assert.deepEqual(Array.from(result.parts, entry => [entry[0], entry[1]]), [[0, 2], [1, 3]]);
+  assert.deepEqual(tables.DocumentPayloadParts[0], ['payloadKey', 'partIndex', 'data']);
+  assert.equal(tables.DocumentPayloadParts[1][2], '~gamma');
+  assert.equal(tables.DocumentPayloadParts[2][2], '~delta');
+  assert.equal(tables.DocumentPayloadParts.length, 3);
+});
+
+test('attachment-service refreshes editor authorization after an operation and rejects mid-request revocation', async () => {
+  const attachmentSource = await fs.readFile(new URL('../apps-script/attachment-service/Code.gs', import.meta.url), 'utf8');
+  const secret = '7c'.repeat(32);
+  const editors = ['editor@example.com'];
+  const book = { getOwner: () => ({ getEmail: () => 'owner@example.com' }), getEditors: () => editors.map(email => ({ getEmail: () => email })) };
+  const service = {
+    PropertiesService: { getScriptProperties: () => ({ getProperty: name => ({
+      DOCDUE_ATTACHMENT_SERVICE_SECRET: secret, SPREADSHEET_ID: 'book', DOCDUE_ATTACHMENT_FOLDER_ID: 'folder',
+    })[name] }) },
+    Session: { getEffectiveUser: () => ({ getEmail: () => 'owner@example.com' }) },
+    CacheService: { getScriptCache: () => ({ get: () => null, put() {} }) },
+    Utilities: { computeHmacSha256Signature: (value, key) => createHmac('sha256', key).update(value).digest(), base64EncodeWebSafe: bytes => Buffer.from(bytes).toString('base64url') },
+    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
+    SpreadsheetApp: { openById: () => book },
+    Drive: { Files: {
+      get: id => id === 'folder' ? { mimeType: 'application/vnd.google-apps.folder', ownedByMe: true, shared: false, trashed: false } : (() => { throw Error('missing'); })(),
+      list: () => {
+        editors.length = 0;
+        return { files: [] };
+      },
+    } },
+    ContentService: { MimeType: { JSON: 'json' }, createTextOutput: text => ({ setMimeType: () => ({ getContentText: () => text }) }) },
+    Date, Math, JSON, Number, String, Error,
+  };
+  vm.runInNewContext(attachmentSource, service);
+  const body = JSON.stringify({ operation: 'list', actor: 'editor@example.com', issuedAt: Date.now(), jti: '30000000-0000-4000-8000-0000000000bb' });
+  const envelope = JSON.stringify({ body, mac: Buffer.from(createHmac('sha256', secret).update(body).digest()).toString('base64url') });
+  const response = JSON.parse(service.doPost({ postData: { contents: envelope } }).getContentText());
+  assert.equal(response.code, 'ACCESS_DENIED');
+});
+
+test('locked upload commit re-verifies editor access under the lock and rolls back on mid-upload revocation', () => {
+  const secret = 'ab'.repeat(32);
+  const editors = ['second@example.com'];
+  const env = environment({
+    email: 'second@example.com',
+    properties: {
+      ALLOWED_EMAILS: '',
+      DOCDUE_ATTACHMENT_SERVICE_URL: 'https://script.google.com/macros/s/fixture/exec',
+      DOCDUE_ATTACHMENT_SERVICE_SECRET: secret,
+    },
+    editors,
+  });
+  const pdf = Buffer.from('%PDF-1.7\nrevoked mid upload').toString('base64');
+  env.context.Utilities = {
+    ...env.context.Utilities,
+    computeHmacSha256Signature: (value, key) => createHmac('sha256', key).update(value).digest(),
+    base64EncodeWebSafe: bytes => Buffer.from(bytes).toString('base64url'),
+  };
+  let storeCalls = 0;
+  let lockCalls = 0;
+  const originalGetLock = env.context.LockService.getScriptLock;
+  env.context.LockService.getScriptLock = () => { lockCalls += 1; return originalGetLock(); };
+  env.context.UrlFetchApp = {
+    fetch: (_url, request) => {
+      const payload = JSON.parse(request.payload);
+      const body = JSON.parse(payload.body);
+      if (body.operation === 'store') {
+        storeCalls += 1;
+        editors.length = 0;
+        return { getContentText: () => JSON.stringify({ ok: true, data: { fileId: 'file-revoked', name: body.name, mimeType: body.mimeType, size: body.size } }) };
+      }
+      return { getContentText: () => JSON.stringify({ ok: true, data: { removed: true, fileId: 'file-revoked' } }) };
+    },
+  };
+  const result = env.context.saveDocument({
+    requestId: requestId(1801),
+    record: draft(),
+    attachment: { action: 'replace', name: 'revoked.pdf', base64: pdf },
+  });
+  assert.equal(result.error.code, 'ACCESS_DENIED');
+  assert.equal(storeCalls, 1);
+  assert.equal(env.tables.Documents.length, 1);
+  assert.equal(env.tables.AuditLog.length, 1);
+  assert.equal(lockCalls, 2); // one locked commit attempt plus OPT-1 safe rollback verification lock
+});
+
+test('attachment save validates shape before upload and acquires the database lock only once on success', () => {
+  const secret = 'ac'.repeat(32);
+  const env = environment({
+    properties: {
+      DOCDUE_ATTACHMENT_SERVICE_URL: 'https://script.google.com/macros/s/fixture/exec',
+      DOCDUE_ATTACHMENT_SERVICE_SECRET: secret,
+    },
+  });
+  const pdf = Buffer.from('%PDF-1.7\nsingle lock').toString('base64');
+  env.context.Utilities = {
+    ...env.context.Utilities,
+    computeHmacSha256Signature: (value, key) => createHmac('sha256', key).update(value).digest(),
+    base64EncodeWebSafe: bytes => Buffer.from(bytes).toString('base64url'),
+  };
+  let lockCalls = 0;
+  const originalGetLock = env.context.LockService.getScriptLock;
+  env.context.LockService.getScriptLock = () => { lockCalls += 1; return originalGetLock(); };
+  env.context.UrlFetchApp = {
+    fetch: (_url, request) => {
+      const body = JSON.parse(JSON.parse(request.payload).body);
+      if (body.operation === 'store') return { getContentText: () => JSON.stringify({ ok: true, data: { fileId: 'file-single', name: body.name, mimeType: body.mimeType, size: body.size } }) };
+      return { getContentText: () => JSON.stringify({ ok: true, data: { removed: true, fileId: 'file-single' } }) };
+    },
+  };
+  const invalid = env.context.saveDocument({ requestId: requestId(1811), record: draft({ name: '' }), attachment: { action: 'replace', name: 'invalid.pdf', base64: pdf } });
+  assert.equal(invalid.error.code, 'VALIDATION_FAILED');
+  assert.equal(lockCalls, 0);
+  const saved = env.context.saveDocument({ requestId: requestId(1812), record: draft(), attachment: { action: 'replace', name: 'single.pdf', base64: pdf } });
+  assert.equal(saved.ok, true, JSON.stringify(saved));
+  assert.equal(lockCalls, 1);
+  const removed = env.context.saveDocument({ requestId: requestId(1813), record: { ...saved.data.record, revision: 1 }, attachment: { action: 'remove' } });
+  assert.equal(removed.ok, true);
+  assert.equal(lockCalls, 2);
+});
+
+test('targeted notification job retirement, history, archive, and attachment reads avoid full table scans', () => {
+  const { context, tables } = environment();
+  const original = save(context, 1901, draft({ notify: false })).data.record;
+  let jobsReads = 0;
+  const originalReadTable = context.readTable_;
+  context.readTable_ = (book, name) => {
+    if (name === 'NotificationJobs') jobsReads += 1;
+    return originalReadTable(book, name);
+  };
+  const changed = save(context, 1902, { ...original, endDate: '2027-07-05' });
+  assert.equal(changed.ok, true);
+  assert.equal(jobsReads, 0);
+  context.readTable_ = originalReadTable;
+
+  const readTableNames = [];
+  context.readTable_ = (book, name) => {
+    readTableNames.push(name);
+    return originalReadTable(book, name);
+  };
+  const history = context.getDocumentHistory({ id: changed.data.record.id });
+  assert.equal(history.ok, true, JSON.stringify(history));
+  assert.equal(readTableNames.includes('Documents'), false);
+  assert.equal(readTableNames.includes('AuditLog'), false);
+  assert.equal(readTableNames.includes('NotificationJobs'), false);
+  assert.equal(readTableNames.includes('DocumentPayloadParts'), false);
+  context.readTable_ = originalReadTable;
+
+  const archived = context.closeDocument({ requestId: requestId(1903), id: changed.data.record.id, revision: changed.data.record.revision, closeNote: 'Archived targeted' });
+  assert.equal(archived.ok, true);
+  const readTableRaw = context.readTableRaw_;
+  let fullDocumentReads = 0;
+  let rawDocumentReads = 0;
+  context.readTable_ = (book, name) => { if (name === 'Documents') fullDocumentReads += 1; return originalReadTable(book, name); };
+  context.readTableRaw_ = (book, name) => { if (name === 'Documents') rawDocumentReads += 1; return readTableRaw(book, name); };
+  const list = context.listArchivedDocuments({ search: 'Archived targeted', offset: 0 });
+  assert.equal(list.ok, true);
+  assert.equal(list.data.records.length, 1);
+  assert.equal(fullDocumentReads, 0);
+  assert.equal(rawDocumentReads, 1);
+  context.readTable_ = originalReadTable;
+  context.readTableRaw_ = readTableRaw;
+
+  const withParts = environment({ alter: t => {
+    for (let i = 1; i <= 1200; i++) t.Recipients.push([`recipient-long-identifier-${String(i).padStart(6, '0')}`, `ผู้รับ ${i}`, '', true, '', '', `rp${i}@example.com`]);
+  } });
+  const ids = Array.from({ length: 1200 }, (_, i) => `recipient-long-identifier-${String(i + 1).padStart(6, '0')}`);
+  const saved = save(withParts.context, 1904, draft({ notify: true, recipientIds: ids }));
+  assert.equal(saved.ok, true, JSON.stringify(saved));
+  const partsReads = [];
+  const partsOriginalRead = withParts.context.readTable_;
+  withParts.context.readTable_ = (book, name) => { partsReads.push(name); return partsOriginalRead(book, name); };
+  const partsHistory = withParts.context.getDocumentHistory({ id: saved.data.record.id });
+  assert.equal(partsHistory.ok, true);
+  assert.equal(partsHistory.data.records[0].recipientIds.length, 1200);
+  assert.equal(partsReads.includes('DocumentPayloadParts'), false);
+  assert.equal(partsReads.includes('Documents'), false);
+  withParts.context.readTable_ = partsOriginalRead;
+  assert.ok(withParts.tables.DocumentPayloadParts.length > 1);
 });

@@ -35,7 +35,8 @@ function doPost(event) {
     else if (request.operation === 'list') data = listAttachmentFiles_(folderId);
     else if (request.operation === 'rollback') data = rollbackAttachment_(settings, folderId, request);
     else rejectAttachment_('ACCESS_DENIED');
-    authorizeAttachmentActor_(access, request.actor, request.operation === 'list');
+    // Refresh the editor list after the operation so a mid-request revocation wins.
+    authorizeAttachmentActor_(access, request.actor, request.operation === 'list', true);
     return attachmentResponse_({ ok: true, data: data });
   } catch (error) {
     return attachmentResponse_({ ok: false, code: error.safeCode || 'ATTACHMENT_UNAVAILABLE' });
@@ -43,10 +44,17 @@ function doPost(event) {
 }
 
 function claimAttachmentNonce_(jti) {
-  if (typeof CacheService === 'undefined' || !CacheService || typeof CacheService.getScriptCache !== 'function') return true;
+  // Only an isolated unit-test context with no CacheService at all may bypass nonce storage.
+  if (typeof CacheService === 'undefined') return true;
   var cache;
-  try { cache = CacheService.getScriptCache(); } catch (_) { return true; }
-  if (!cache) return true;
+  try {
+    if (!CacheService || typeof CacheService.getScriptCache !== 'function') rejectAttachment_('ATTACHMENT_UNAVAILABLE');
+    cache = CacheService.getScriptCache();
+  } catch (error) {
+    if (error && error.safeCode) throw error;
+    rejectAttachment_('ATTACHMENT_UNAVAILABLE');
+  }
+  if (!cache) rejectAttachment_('ATTACHMENT_UNAVAILABLE');
   var key = ATTACHMENT_NONCE_PREFIX_ + jti;
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(5000)) rejectAttachment_('ATTACHMENT_UNAVAILABLE');
@@ -54,6 +62,9 @@ function claimAttachmentNonce_(jti) {
     if (cache.get(key)) return false;
     cache.put(key, '1', ATTACHMENT_NONCE_TTL_SECONDS_);
     return true;
+  } catch (error) {
+    if (error && error.safeCode) throw error;
+    rejectAttachment_('ATTACHMENT_UNAVAILABLE');
   } finally {
     lock.releaseLock();
   }
@@ -143,7 +154,8 @@ function attachmentEmail_(user) {
   try { return String(user && typeof user.getEmail === 'function' ? user.getEmail() || '' : '').trim().toLowerCase(); } catch (_) { return ''; }
 }
 
-function attachmentEditors_(access) {
+function attachmentEditors_(access, refresh) {
+  if (refresh) access.editorEmails = null;
   if (!access.editorEmails) {
     var emails = new Set();
     try {
@@ -157,11 +169,11 @@ function attachmentEditors_(access) {
   return access.editorEmails;
 }
 
-function authorizeAttachmentActor_(access, actor, ownerOnly) {
+function authorizeAttachmentActor_(access, actor, ownerOnly, refresh) {
   var email = typeof actor === 'string' ? actor.trim().toLowerCase() : '';
   if (!email) rejectAttachment_('ACCESS_DENIED');
   if (email === access.ownerEmail) return email;
-  if (ownerOnly || !attachmentEditors_(access).has(email)) rejectAttachment_('ACCESS_DENIED');
+  if (ownerOnly || !attachmentEditors_(access, refresh).has(email)) rejectAttachment_('ACCESS_DENIED');
   return email;
 }
 
@@ -179,6 +191,7 @@ function saveAttachmentFile_(settings, folderId, request) {
     if (match) {
       var entry = sheet.getRange(match.getRow(), 1, 1, 5).getValues()[0];
       if (entry[1] !== request.actor || entry[2] !== request.fingerprint) rejectAttachment_('REQUEST_REUSED');
+      if (!validDriveId_(String(entry[3] || ''))) rejectAttachment_('REQUEST_REUSED');
       fileId = entry[3];
     } else {
       fileId = Drive.Files.generateIds({ count: 1, space: 'drive', type: 'files' }).ids[0];
@@ -216,24 +229,27 @@ function rollbackAttachment_(settings, folderId, request) {
     var sheet = ledger.sheet;
     var match = ledger.lastRow > 1 ? sheet.getRange(2, 1, ledger.lastRow - 1, 1).createTextFinder(request.requestId).matchEntireCell(true).findNext() : null;
     if (!match) return { removed: false };
-    var entry = sheet.getRange(match.getRow(), 1, 1, ATTACHMENT_LEDGER_HEADER_.length).getValues()[0];
+    var rowNumber = match.getRow();
+    var entry = sheet.getRange(rowNumber, 1, 1, ATTACHMENT_LEDGER_HEADER_.length).getValues()[0];
     if (String(entry[1]) !== request.actor || String(entry[2]) !== request.fingerprint) rejectAttachment_('REQUEST_REUSED');
     var fileId = String(entry[3] || '');
-    if (validDriveId_(fileId)) {
-      try {
-        if (typeof Drive.Files.update === 'function') Drive.Files.update({ trashed: true }, fileId, null, { fields: 'id,trashed' });
-        else if (typeof Drive.Files.remove === 'function') Drive.Files.remove(fileId);
-        else rejectAttachment_('ATTACHMENT_UNAVAILABLE');
-      } catch (error) {
-        if (error && error.safeCode) throw error;
-        // A file already missing from Drive still needs its ledger row cleaned below.
-        var existing = null;
-        try { existing = Drive.Files.get(fileId, { fields: 'id,trashed' }); } catch (_) { existing = null; }
-        if (existing && !existing.trashed) rejectAttachment_('ATTACHMENT_UNAVAILABLE');
-      }
+    // A tombstoned row keeps its request ID and fingerprint, so repeated rollback is idempotent.
+    if (!validDriveId_(fileId)) return { removed: false };
+    try {
+      if (typeof Drive.Files.update === 'function') Drive.Files.update({ trashed: true }, fileId, null, { fields: 'id,trashed' });
+      else if (typeof Drive.Files.remove === 'function') Drive.Files.remove(fileId);
+      else rejectAttachment_('ATTACHMENT_UNAVAILABLE');
+    } catch (error) {
+      if (error && error.safeCode) throw error;
+      // A file already missing from Drive still needs its ledger row tombstoned below.
+      var existing = null;
+      try { existing = Drive.Files.get(fileId, { fields: 'id,trashed' }); } catch (_) { existing = null; }
+      if (existing && !existing.trashed) rejectAttachment_('ATTACHMENT_UNAVAILABLE');
     }
-    if (typeof sheet.deleteRow === 'function') sheet.deleteRow(match.getRow());
-    else sheet.getRange(match.getRow(), 1, 1, ATTACHMENT_LEDGER_HEADER_.length).setValues([['', '', '', '', '']]);
+    var tombstone = [safeLedgerText_(entry[0]), safeLedgerText_(entry[1]), safeLedgerText_(entry[2]), '', entry[4] || new Date()];
+    var ledgerRange = sheet.getRange(rowNumber, 1, 1, ATTACHMENT_LEDGER_HEADER_.length);
+    if (typeof ledgerRange.setValues === 'function') ledgerRange.setValues([tombstone]);
+    else if (typeof sheet.deleteRow === 'function') sheet.deleteRow(rowNumber);
     SpreadsheetApp.flush();
     return { removed: true, fileId: fileId };
   } finally {

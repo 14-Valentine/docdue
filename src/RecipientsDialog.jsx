@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CircleCheck, Mail, Pencil, Plus, Send, TriangleAlert, UserRound, X } from 'lucide-react';
 import { saveRecipient, sendEmailTest } from './api.js';
+import { setModalOpen } from './model.js';
 
 function RecipientIcon({ icon: Component, ...props }) { return <Component size={18} strokeWidth={1.8} aria-hidden="true" {...props} />; }
 
@@ -8,11 +9,14 @@ export function useModal(ref, open = true) {
   useLayoutEffect(() => {
     if (!open) return;
     const node = ref.current;
+    if (!node) return;
     const trigger = document.activeElement;
     node.showModal();
+    setModalOpen(node, true);
     const initialFocus = node.querySelector('[data-autofocus]:not(:disabled)');
     if (initialFocus) initialFocus.focus();
     return () => {
+      setModalOpen(node, false);
       if (node.open) node.close();
       if (trigger?.isConnected) trigger.focus({ preventScroll: true });
     };

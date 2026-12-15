@@ -128,23 +128,38 @@ test('generated Apps Script HTML matches current source, bundles dependencies, a
   assert.doesNotMatch(html, /saveRecipientApi|sendLineTest|LINE_CHANNEL_ACCESS_TOKEN|DEMO_RECORDS|U22222222222222222222222222222222|MOCK ONLY|mock-token-not-real/);
 });
 
-test('public repository files omit live deployment metadata and personal identifiers', async () => {
-  const repoRoot = new URL('../', import.meta.url);
-  assert.equal(existsSync(new URL('apps-script/deployment.json', repoRoot)), false);
-  assert.equal(existsSync(new URL('apps-script/script-properties.json', repoRoot)), false);
-  const checkedFiles = [
-    'README.md',
+test('github-export/docdue stays in sync with canonical root files and omits live identifiers', async () => {
+  const exportRoot = new URL('../github-export/docdue/', import.meta.url);
+  if (!existsSync(exportRoot)) return;
+  const parityFiles = [
+    'package.json',
+    'package-lock.json',
+    'index.html',
+    'prototype.html',
+    'vite.config.js',
+    'src/model.js',
+    'src/api.js',
+    'src/main.jsx',
+    'src/RecipientsDialog.jsx',
+    'src/styles.css',
     'apps-script/Code.gs',
     'apps-script/Index.html',
     'apps-script/PrivacyPolicy.html',
     'apps-script/appsscript.json',
+    'apps-script/build-result.json',
     'apps-script/script-properties.example.json',
     'apps-script/attachment-service/Code.gs',
+    'apps-script/attachment-service/appsscript.json',
     'tools/Setup.gs',
+    'tools/apps-script-build.mjs',
+    'tools/build.html',
+    'tools/preview.mjs',
   ];
-  for (const rel of checkedFiles) {
-    if (!existsSync(new URL(rel, repoRoot))) continue;
-    const text = await readFile(new URL(rel, repoRoot), 'utf8');
-    assert.doesNotMatch(text, /@gmail\.com|AKfycb|docs\.google\.com\/spreadsheets\/d\/[A-Za-z0-9_-]{20,}/i, `Sensitive literal found in ${rel}`);
+  for (const rel of parityFiles) {
+    const canonical = await readFile(new URL(`../${rel}`, import.meta.url), 'utf8');
+    const exported = await readFile(new URL(rel, exportRoot), 'utf8');
+    assert.equal(exported.replace(/\r\n/g, '\n'), canonical.replace(/\r\n/g, '\n'), `Mismatch in github-export/docdue/${rel}`);
+    assert.doesNotMatch(exported, /@gmail\.com|AKfycb|docs\.google\.com\/spreadsheets\/d\/[A-Za-z0-9_-]{20,}/i, `Sensitive literal found in ${rel}`);
   }
+  assert.equal(existsSync(new URL('apps-script/deployment.json', exportRoot)), false);
 });

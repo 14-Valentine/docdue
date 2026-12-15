@@ -106,6 +106,7 @@ export function createPreviewServer({ port = Number(process.env.DOCDUE_PREVIEW_P
         const persona = ${JSON.stringify(persona)};
         let nextId = 1;
         let emailCalls = 0;
+        function mockVersion(){ return String(nextId++).padStart(64,'0').slice(-64); }
         const queue = new Set();
         const notice = document.createElement('div');
         notice.textContent = 'ทดสอบจำลองเท่านั้น — ไม่มีการเขียนลง Sheets และไม่มีการส่งอีเมลจริง';
@@ -137,14 +138,17 @@ export function createPreviewServer({ port = Number(process.env.DOCDUE_PREVIEW_P
             getBootstrap(){if(persona==='denied')success({ok:false,error:{code:'ACCESS_DENIED'}});else writeResult()},
             saveRecipient(request){
               let item=recipients.find(value=>value.id===request.id);
+              const created=!item;
               if(!item){item={id:'mock-recipient-'+nextId++,emailConfigured:false};recipients.push(item)}
-              item.name=request.name;item.active=request.active;item.version='mock'+nextId++;
+              item.name=request.name;item.active=request.active;
               if(request.emailAction==='set')item.emailConfigured=true;
               if(request.emailAction==='clear')item.emailConfigured=false;
-              writeResult();
+              item.version=mockVersion();
+              success({ok:true,data:{mode:'live',operation:created?'recipient-create':'recipient-update',serverTime:Date.now(),today:${JSON.stringify(DEMO_TODAY)},recipient:{id:item.id,name:item.name,active:item.active,emailConfigured:item.emailConfigured,version:item.version}}});
             },
             saveDocument({record,attachment}){
               const id = record.id || ('mock-document-'+nextId++);
+              const operation = record.id ? 'update' : 'create';
               let currentAttachment = records.find(item=>item.id===id)?.attachment || null;
               if(attachment?.action==='remove'){currentAttachment=null;attachments.delete(id);}
               if(attachment?.action==='replace'){
@@ -152,9 +156,14 @@ export function createPreviewServer({ port = Number(process.env.DOCDUE_PREVIEW_P
                 currentAttachment={name:attachment.name,mimeType,size:Math.floor(attachment.base64.length*3/4)};
                 attachments.set(id,{name:attachment.name,mimeType,base64:attachment.base64});
               }
-              records=record.id ? records.map(item=>item.id===record.id?{...item,...record,attachment:currentAttachment,revision:item.revision+1}:item)
-                : [...records,{...record,id,attachment:currentAttachment,revision:1,lifecycle:'active'}];
-              writeResult();
+              let saved;
+              if(record.id){
+                records=records.map(item=>{if(item.id!==record.id)return item;saved={...item,...record,attachment:currentAttachment,revision:item.revision+1};return saved;});
+              } else {
+                saved={...record,id,attachment:currentAttachment,revision:1,lifecycle:'active'};
+                records=[...records,saved];
+              }
+              success({ok:true,data:{mode:'live',operation,serverTime:Date.now(),today:${JSON.stringify(DEMO_TODAY)},record:saved,records:saved?[saved]:[],revision:saved?saved.revision:0}});
             },
             openDocumentAttachment({id}){
               const file=attachments.get(id);
@@ -173,13 +182,20 @@ export function createPreviewServer({ port = Number(process.env.DOCDUE_PREVIEW_P
               }
               if(prev) archived.push({...prev,seriesId,lifecycle:'renewed'});
               records=records.filter(item=>item.id!==id);
-              records.push({...record,id:nextIdValue,seriesId,attachment:nextAttachment,revision:1,lifecycle:'active'});
-              writeResult();
+              const nextRecord={...record,id:nextIdValue,seriesId,attachment:nextAttachment,revision:1,lifecycle:'active'};
+              records.push(nextRecord);
+              success({ok:true,data:{mode:'live',operation:'renew',serverTime:Date.now(),today:${JSON.stringify(DEMO_TODAY)},previousId:id,record:nextRecord,records:[nextRecord],revision:nextRecord.revision}});
             },
             closeDocument({id,closeNote}){
-              archived.push({...records.find(item=>item.id===id),lifecycle:'archived',closeNote:closeNote||'',closedAt:new Date().toISOString()});
+              const target=records.find(item=>item.id===id);
+              const removedRevision=target?target.revision+1:1;
+              if(target)archived.push({...target,lifecycle:'archived',closeNote:closeNote||'',closedAt:new Date().toISOString()});
               records=records.filter(item=>item.id!==id);
-              writeResult();
+              success({ok:true,data:{mode:'live',operation:'close',serverTime:Date.now(),today:${JSON.stringify(DEMO_TODAY)},record:null,records:[],removedId:id,revision:removedRevision}});
+            },
+            getSystemHealth(){
+              const current=bootstrap();
+              success({ok:true,data:{mode:'live',serverTime:Date.now(),today:${JSON.stringify(DEMO_TODAY)},notificationHealth:current.notificationHealth,storageHealth:current.storageHealth}});
             },
             listArchivedDocuments({search='',offset=0}){
               const q=String(search).trim().toLocaleLowerCase('th');

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadBootstrap, saveDocument, closeDocument, renewDocument, getDocumentHistory, listArchivedDocuments, saveRecipient, sendEmailTest, openDocumentAttachment, encodeAttachment, isAllowedAttachment, safeAppUrl, sanitizeAttachmentName } from '../src/api.js';
+import { loadBootstrap, saveDocument, closeDocument, renewDocument, getDocumentHistory, listArchivedDocuments, saveRecipient, sendEmailTest, openDocumentAttachment, encodeAttachment, decodeBase64, getSystemHealth, isAllowedAttachment, safeAppUrl, sanitizeAttachmentName } from '../src/api.js';
 
 function bridge(response, fail = false) {
   const state = { success: null, failure: null };
@@ -300,4 +300,84 @@ test('pending Recipients capacity error is marked uncertain, encodeAttachment re
 
   const { run: dataInvalidRun } = writeBridge('saveDocument', { ok: false, error: { code: 'DATA_INVALID' } });
   await assert.rejects(saveDocument({ requestId: 'd-inv', record: {} }, { run: dataInvalidRun }), /พบข้อมูลที่ไม่ถูกต้องในตาราง/);
+});
+
+test('write adapters accept compact delta responses and reject malformed deltas', async () => {
+  const record = { id: 'doc-1', revision: 2 };
+  const common = { mode: 'live', serverTime: 1780000000000, today: '2026-12-15' };
+
+  const saveDelta = { ...common, operation: 'create', record, records: [record], revision: 1 };
+  const saveBridge = writeBridge('saveDocument', { ok: true, data: saveDelta });
+  assert.deepEqual(await saveDocument({ requestId: 'delta-save', record: {} }, { run: saveBridge.run }), saveDelta);
+
+  const updateDelta = { ...common, operation: 'update', record: { id: 'doc-1', revision: 3 }, records: [{ id: 'doc-1', revision: 3 }], revision: 3 };
+  const updateBridge = writeBridge('saveDocument', { ok: true, data: updateDelta });
+  assert.deepEqual(await saveDocument({ requestId: 'delta-update', record: { id: 'doc-1' } }, { run: updateBridge.run }), updateDelta);
+
+  const renewDelta = { ...common, operation: 'renew', previousId: 'doc-1', record: { id: 'doc-2', revision: 1 }, records: [{ id: 'doc-2', revision: 1 }], revision: 1 };
+  const renewBridge = writeBridge('renewDocument', { ok: true, data: renewDelta });
+  assert.deepEqual(await renewDocument({ requestId: 'delta-renew', id: 'doc-1', revision: 2, record: {} }, { run: renewBridge.run }), renewDelta);
+
+  const closeDelta = { ...common, operation: 'close', record: null, records: [], removedId: 'doc-2', revision: 3 };
+  const closeBridge = writeBridge('closeDocument', { ok: true, data: closeDelta });
+  assert.deepEqual(await closeDocument({ requestId: 'delta-close', id: 'doc-2', revision: 2 }, { run: closeBridge.run }), closeDelta);
+
+  const recipientDelta = { ...common, operation: 'recipient-update', recipient: { id: 'person-1', name: 'ผู้รับ', active: true, emailConfigured: true, version: 'a'.repeat(64) } };
+  const recipientBridge = writeBridge('saveRecipient', { ok: true, data: recipientDelta });
+  assert.deepEqual(await saveRecipient({ requestId: 'delta-recipient' }, { run: recipientBridge.run }), recipientDelta);
+
+  const malformedCases = [
+    ['saveDocument', { ...saveDelta, operation: 'unknown' }],
+    ['saveDocument', { ...saveDelta, record: { revision: 1 }, records: [] }],
+    ['saveDocument', { ...saveDelta, serverTime: 'now' }],
+    ['renewDocument', { ...renewDelta, previousId: '' }],
+    ['renewDocument', { ...renewDelta, record: null, records: [] }],
+    ['closeDocument', { ...closeDelta, record }],
+    ['closeDocument', { ...closeDelta, records: [record] }],
+    ['closeDocument', { ...closeDelta, removedId: '' }],
+    ['saveRecipient', { ...recipientDelta, recipient: { ...recipientDelta.recipient, version: 'not-a-sha' } }],
+  ];
+  for (const [method, data] of malformedCases) {
+    const { run } = writeBridge(method, { ok: true, data });
+    const invoke = method === 'saveDocument' ? saveDocument : method === 'renewDocument' ? renewDocument : method === 'closeDocument' ? closeDocument : saveRecipient;
+    await assert.rejects(invoke({ requestId: 'malformed' }, { run }), error => error.code === 'MALFORMED_RESPONSE' && error.uncertain === true);
+  }
+});
+
+test('getSystemHealth supports demo mode, validates live health, and maps failures cleanly', async () => {
+  const demo = await getSystemHealth({ mode: 'demo' });
+  assert.equal(demo.mode, 'demo');
+  assert.equal(demo.notificationHealth.available, true);
+  assert.equal(demo.storageHealth.available, true);
+
+  const health = {
+    ok: true,
+    data: {
+      mode: 'live', serverTime: 1780000000000, today: '2026-12-15',
+      notificationHealth: { available: true, today: '2026-12-15', runState: 'finished', triggerConfigured: true, sentToday: 2, needsReview: 0, needsFix: 0, pending: 1 },
+      storageHealth: { available: true, limit: 10000, warnPercent: 75, alertPercent: 90, maxPercent: 10, maxTable: 'Documents', tables: {}, autoArchive: {} },
+    },
+  };
+  const { run } = writeBridge('getSystemHealth', health);
+  assert.deepEqual(await getSystemHealth({ run }), health.data);
+
+  const denied = writeBridge('getSystemHealth', { ok: false, error: { code: 'ACCESS_DENIED' } });
+  await assert.rejects(getSystemHealth({ run: denied.run }), error => error.code === 'ACCESS_DENIED' && /ไม่มีสิทธิ์/.test(error.message));
+
+  const malformed = writeBridge('getSystemHealth', { ok: true, data: { ...health.data, storageHealth: null } });
+  await assert.rejects(getSystemHealth({ run: malformed.run }), /ไม่ครบถ้วน/);
+
+  const stalled = { withSuccessHandler() { return this; }, withFailureHandler() { return this; }, getSystemHealth() {} };
+  await assert.rejects(getSystemHealth({ run: stalled, timeoutMs: 5 }), /ใช้เวลานาน/);
+});
+
+test('decodeBase64 returns the original bytes inside the browser or Node fallback path', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = undefined;
+    const bytes = await decodeBase64(Buffer.from('%PDF-1.4\nfallback').toString('base64'));
+    assert.equal(Buffer.from(bytes).toString('utf8'), '%PDF-1.4\nfallback');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

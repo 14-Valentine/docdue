@@ -171,9 +171,62 @@ function installBridge(bootstrap, archived = []) {
   return calls;
 }
 
-async function mount(view, { live = false, bootstrap, archived = [] } = {}) {
-  if (live) installBridge(bootstrap, archived);
-  else delete globalThis.google;
+function defaultHealth(bootstrap) {
+  return {
+    ok: true,
+    data: {
+      mode: 'live',
+      serverTime: Date.now(),
+      today: bootstrap.today,
+      notificationHealth: { available: true, today: bootstrap.today, runState: 'finished', triggerConfigured: true, sentToday: 0, needsReview: 0, needsFix: 0, pending: 0 },
+      storageHealth: { available: true, limit: 10000, warnPercent: 75, alertPercent: 90, maxPercent: 0, maxTable: 'Documents', tables: {}, autoArchive: { enabled: true } },
+    },
+  };
+}
+
+function installBridgeHandlers(bootstrap, handlers = {}) {
+  const calls = [];
+  const defaults = {
+    getBootstrap: () => ({ ok: true, data: structuredClone(bootstrap) }),
+    listArchivedDocuments: () => ({ ok: true, data: { records: [], nextOffset: null, total: 0 } }),
+    getSystemHealth: () => defaultHealth(bootstrap),
+  };
+  function invoke(success, failure, method, request) {
+    calls.push({ method, ...(request === undefined ? {} : { request }) });
+    const handler = handlers[method] || defaults[method];
+    queueMicrotask(() => {
+      if (!handler) { failure(new Error(`Unexpected call: ${method}`)); return; }
+      try {
+        const result = handler(request);
+        if (result && result.__failure) failure(new Error(result.message || 'Mock failure'));
+        else if (result && result.__error) success(result.__error);
+        else success(result);
+      } catch (error) {
+        failure(error);
+      }
+    });
+  }
+  const make = (success, failure) => ({
+    withSuccessHandler(handler) { return make(handler, failure); },
+    withFailureHandler(handler) { return make(success, handler); },
+    getBootstrap() { invoke(success, failure, 'getBootstrap'); },
+    listArchivedDocuments(request) { invoke(success, failure, 'listArchivedDocuments', request); },
+    saveDocument(request) { invoke(success, failure, 'saveDocument', request); },
+    renewDocument(request) { invoke(success, failure, 'renewDocument', request); },
+    closeDocument(request) { invoke(success, failure, 'closeDocument', request); },
+    saveRecipient(request) { invoke(success, failure, 'saveRecipient', request); },
+    getSystemHealth() { invoke(success, failure, 'getSystemHealth'); },
+    getDocumentHistory(request) { invoke(success, failure, 'getDocumentHistory', request); },
+    openDocumentAttachment(request) { invoke(success, failure, 'openDocumentAttachment', request); },
+    sendEmailTest(request) { invoke(success, failure, 'sendEmailTest', request); },
+  });
+  globalThis.google = { script: { run: make(handler => handler, () => {}) } };
+  return calls;
+}
+
+async function mount(view, { live = false, bootstrap, archived = [], handlers = null } = {}) {
+  const calls = live ? (handlers ? installBridgeHandlers(bootstrap, handlers) : installBridge(bootstrap, archived)) : [];
+  if (!live) delete globalThis.google;
   window.document.body.innerHTML = '<div id="root"></div>';
   const container = window.document.getElementById('root');
   const root = view.createRoot(container);
@@ -181,7 +234,7 @@ async function mount(view, { live = false, bootstrap, archived = [] } = {}) {
     root.render(view.React.createElement(view.App));
     await settle();
   });
-  return { view, root, container };
+  return { view, root, container, calls };
 }
 
 async function unmount(app) {
@@ -205,6 +258,21 @@ async function setInput(app, input, value) {
     input.dispatchEvent(new window.Event('input', { bubbles: true }));
     await settle();
   });
+}
+
+async function setSelect(app, select, value) {
+  const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
+  await app.view.act(async () => {
+    setter.call(select, value);
+    select.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await settle();
+  });
+}
+
+async function closeDirtyDialog(app, dialog) {
+  await click(app, dialog.querySelector('button[aria-label="ปิดฟอร์ม"]'));
+  const confirmDialog = [...app.container.querySelectorAll('dialog.confirm-dialog[open]')].at(-1);
+  if (confirmDialog) await click(app, buttonByText(confirmDialog, 'ออกจากฟอร์ม'));
 }
 
 function assertHealthy(container) {
@@ -366,6 +434,216 @@ test('add document dialog opens from both records entry points and closes cleanl
     await click(app, buttonByText(dialog, 'ยกเลิก'));
     assert.equal(app.container.querySelector('dialog.record-dialog[open]'), null);
     assertHealthy(app.container);
+  } finally {
+    await unmount(app);
+  }
+});
+
+test('definite save retry error clears the uncertain lock and re-enables form inputs', async () => {
+  let attempts = 0;
+  const app = await mount(liveView, {
+    live: true,
+    bootstrap: liveBootstrap([]),
+    handlers: {
+      saveDocument: () => {
+        attempts += 1;
+        return attempts === 1 ? { __failure: true, message: 'network interrupted' } : { ok: false, error: { code: 'VALIDATION_FAILED' } };
+      },
+    },
+  });
+  try {
+    await click(app, buttonByText(app.container, 'รายการเอกสาร'));
+    await click(app, app.container.querySelector('.empty-state button.primary'));
+    const dialog = app.container.querySelector('dialog.record-dialog[open]');
+    const nameInput = dialog.querySelector('input[data-autofocus]');
+    await setInput(app, nameInput, 'เอกสารทดสอบ');
+    const dateInputs = dialog.querySelectorAll('input[type="date"]');
+    await setInput(app, dateInputs[0], '2026-05-06');
+    await setInput(app, dateInputs[1], '2027-05-06');
+
+    await click(app, dialog.querySelector('button[type="submit"]'));
+    assert.equal(attempts, 1);
+    assert.equal(nameInput.disabled, true);
+    assert.match(text(dialog.querySelector('button[type="submit"]')), /ลองส่งคำขอเดิมอีกครั้ง/);
+
+    await click(app, dialog.querySelector('button[type="submit"]'));
+    assert.equal(attempts, 2);
+    assert.equal(nameInput.disabled, false);
+    assert.match(text(dialog.querySelector('button[type="submit"]')), /บันทึก/);
+  } finally {
+    await unmount(app);
+  }
+});
+
+test('add form derives BE year from endDate while edit form derives it from startDate across year boundaries', async () => {
+  const record = activeRecord('r-year', 'เอกสารข้ามปี', { startDate: '2026-12-15', endDate: '2027-01-15' });
+  const app = await mount(liveView, { live: true, bootstrap: liveBootstrap([record]) });
+  try {
+    await click(app, buttonByText(app.container, 'รายการเอกสาร'));
+    await click(app, app.container.querySelector('.page-actions .add-button'));
+    let dialog = app.container.querySelector('dialog.record-dialog[open]');
+    let yearInput = dialog.querySelector('input[readonly]');
+    assert.equal(yearInput.getAttribute('placeholder'), 'คำนวณจากวันที่สิ้นสุด');
+    const dateInputs = dialog.querySelectorAll('input[type="date"]');
+    await setInput(app, dateInputs[0], '2026-12-15');
+    await setInput(app, dateInputs[1], '2027-01-15');
+    assert.equal(yearInput.value, '2570');
+    await closeDirtyDialog(app, dialog);
+    assert.equal(app.container.querySelector('dialog.record-dialog[open]'), null);
+
+    const row = [...app.container.querySelectorAll('.table-wrap.active-table tbody tr')].find(item => text(item).includes('เอกสารข้ามปี'));
+    await click(app, buttonByText(row, 'แก้ไข'));
+    dialog = app.container.querySelector('dialog.record-dialog[open]');
+    yearInput = dialog.querySelector('input[readonly]');
+    assert.equal(yearInput.getAttribute('placeholder'), 'คำนวณจากวันที่เริ่มต้น');
+    assert.equal(yearInput.value, '2569');
+  } finally {
+    await unmount(app);
+  }
+});
+
+test('future-start records show the additional not-started badge without changing status counts', async () => {
+  const record = activeRecord('future', 'เอกสารอนาคต', { startDate: '2027-06-01', endDate: '2027-12-31' });
+  const app = await mount(liveView, { live: true, bootstrap: liveBootstrap([record]) });
+  try {
+    await click(app, buttonByText(app.container, 'รายการเอกสาร'));
+    const row = app.container.querySelector('.table-wrap.active-table tbody tr');
+    assert.match(text(row), /ยังไม่เริ่ม/);
+    assert.match(text(row), /ยังไม่ถึงช่วงเตือน/);
+    assert.ok(row.querySelector('.badge.future-start'));
+  } finally {
+    await unmount(app);
+  }
+});
+
+test('year filters do not render a duplicate option for the selected year', async () => {
+  const record = activeRecord('r-year-filter', 'เอกสารกรองปี');
+  const app = await mount(liveView, { live: true, bootstrap: liveBootstrap([record]) });
+  try {
+    let select = app.container.querySelector('select[aria-label="ปี พ.ศ."]');
+    await setSelect(app, select, '2569');
+    select = app.container.querySelector('select[aria-label="ปี พ.ศ."]');
+    assert.equal([...select.options].filter(option => option.value === '2569').length, 1);
+    await click(app, buttonByText(app.container, 'รายการเอกสาร'));
+    select = app.container.querySelector('select[aria-label="ปี พ.ศ."]');
+    assert.equal([...select.options].filter(option => option.value === '2569').length, 1);
+  } finally {
+    await unmount(app);
+  }
+});
+
+test('preset reminder chips are disabled once the 100-round cap is reached', async () => {
+  const reminderDays = Array.from({ length: 100 }, (_, index) => index + 2);
+  const record = activeRecord('r-cap', 'เอกสารเตือนครบร้อย', { reminderDays, notify: true, startDate: '2026-05-06', endDate: '2027-12-31' });
+  const app = await mount(liveView, { live: true, bootstrap: liveBootstrap([record]) });
+  try {
+    await click(app, buttonByText(app.container, 'รายการเอกสาร'));
+    const row = app.container.querySelector('.table-wrap.active-table tbody tr');
+    await click(app, buttonByText(row, 'แก้ไข'));
+    const dialog = app.container.querySelector('dialog.record-dialog[open]');
+    const chips = [...dialog.querySelectorAll('.day-chip')];
+    const oneDay = chips.find(chip => text(chip) === '1 วัน');
+    const dueDay = chips.find(chip => text(chip) === 'วันครบกำหนด');
+    const thirtyDays = chips.find(chip => text(chip) === '30 วัน');
+    assert.equal(oneDay.disabled, true);
+    assert.equal(dueDay.disabled, true);
+    assert.equal(thirtyDays.disabled, false);
+  } finally {
+    await unmount(app);
+  }
+});
+
+test('records page state clamps when filtered results shrink and does not jump back on growth', async () => {
+  const records = Array.from({ length: 60 }, (_, index) => {
+    const number = index + 1;
+    return activeRecord(`r-${number}`, `เอกสาร ${number}`, { startDate: '2026-05-06', endDate: '2027-12-31', notify: false, reminderDays: [] });
+  });
+  const app = await mount(liveView, { live: true, bootstrap: liveBootstrap(records) });
+  try {
+    await click(app, buttonByText(app.container, 'รายการเอกสาร'));
+    assert.equal(app.container.querySelectorAll('.table-wrap.active-table tbody tr').length, 50);
+    assert.match(text(app.container.querySelector('.record-pager')), /หน้า 1 จาก 2/);
+    await click(app, buttonByText(app.container, 'ถัดไป'));
+    assert.match(text(app.container.querySelector('.record-pager')), /หน้า 2 จาก 2/);
+    assert.equal(app.container.querySelectorAll('.table-wrap.active-table tbody tr').length, 10);
+
+    const searchInput = app.container.querySelector('input[aria-label="ค้นหารายการ"]');
+    await setInput(app, searchInput, 'เอกสาร 60');
+    await app.view.act(async () => { await settle(40); });
+    await setInput(app, searchInput, '');
+    await app.view.act(async () => { await settle(40); });
+    assert.match(text(app.container.querySelector('.record-pager')), /หน้า 1 จาก 2/);
+    assert.equal(app.container.querySelectorAll('.table-wrap.active-table tbody tr').length, 50);
+  } finally {
+    await unmount(app);
+  }
+});
+
+test('double expiry toggle keeps a pristine add form clean with no close confirmation', async () => {
+  const app = await mount(demoView);
+  try {
+    await click(app, buttonByText(app.container, 'รายการเอกสาร'));
+    await click(app, app.container.querySelector('.page-actions .add-button'));
+    const dialog = app.container.querySelector('dialog.record-dialog[open]');
+    const expirySelect = [...dialog.querySelectorAll('select')].find(select => [...select.options].some(option => option.value === 'undated'));
+    await setSelect(app, expirySelect, 'undated');
+    await setSelect(app, expirySelect, 'dated');
+    await click(app, dialog.querySelector('button[aria-label="ปิดฟอร์ม"]'));
+    assert.equal(app.container.querySelector('dialog.record-dialog[open]'), null);
+    assert.equal(app.container.querySelector('dialog.confirm-dialog[open]'), null);
+  } finally {
+    await unmount(app);
+  }
+});
+
+test('saveDocument deltas merge records, document types, and lazy system health without reloading bootstrap', async () => {
+  const existing = activeRecord('r-existing', 'เอกสารเดิม', { documentType: 'สัญญา' });
+  const bootstrap = liveBootstrap([existing]);
+  let savedRecord = null;
+  const app = await mount(liveView, {
+    live: true,
+    bootstrap,
+    handlers: {
+      saveDocument: request => {
+        savedRecord = { ...request.record, id: 'new-doc', revision: 1, lifecycle: 'active', attachment: null };
+        return { ok: true, data: { mode: 'live', operation: 'create', serverTime: Date.now(), today: bootstrap.today, record: savedRecord, records: [savedRecord], revision: 1 } };
+      },
+      getSystemHealth: () => ({
+        ok: true,
+        data: {
+          mode: 'live', serverTime: Date.now(), today: bootstrap.today,
+          notificationHealth: { available: true, today: bootstrap.today, runState: 'finished', triggerConfigured: true, sentToday: 7, needsReview: 0, needsFix: 0, pending: 0 },
+          storageHealth: { available: true, limit: 10000, warnPercent: 75, alertPercent: 90, maxPercent: 1, maxTable: 'Documents', tables: { Documents: { used: 2, limit: 10000, percent: 0 } }, autoArchive: { enabled: true, retentionDays: 365, pressurePercent: 75, lastCheckedDay: bootstrap.today, lastStatus: 'idle' } },
+        },
+      }),
+    },
+  });
+  try {
+    await click(app, buttonByText(app.container, 'รายการเอกสาร'));
+    await click(app, app.container.querySelector('.page-actions .add-button'));
+    const dialog = app.container.querySelector('dialog.record-dialog[open]');
+    await setInput(app, dialog.querySelector('input[data-autofocus]'), 'เอกสารใหม่');
+    await setInput(app, dialog.querySelector('input[list="document-types"]'), 'ประกันภัย');
+    const dateInputs = dialog.querySelectorAll('input[type="date"]');
+    await setInput(app, dateInputs[0], '2026-05-06');
+    await setInput(app, dateInputs[1], '2027-12-31');
+    await click(app, dialog.querySelector('button[type="submit"]'));
+    await app.view.act(async () => { await settle(40); });
+
+    assert.equal(app.container.querySelector('dialog.record-dialog[open]'), null);
+    assert.equal(app.container.querySelectorAll('.table-wrap.active-table tbody tr').length, 2);
+    assert.match(text(app.container), /เอกสารใหม่/);
+    assert.equal(app.calls.filter(call => call.method === 'getBootstrap').length, 1);
+    assert.equal(app.calls.filter(call => call.method === 'saveDocument').length, 1);
+    assert.equal(app.calls.filter(call => call.method === 'getSystemHealth').length, 1);
+
+    await click(app, buttonByText(app.container, 'ภาพรวม'));
+    assert.match(text(app.container), /ส่งแล้ววันนี้ 7 ฉบับ/);
+    await click(app, app.container.querySelector('.dashboard-filters .add-button'));
+    const reopen = app.container.querySelector('dialog.record-dialog[open]');
+    const types = [...reopen.querySelectorAll('#document-types option')].map(option => option.value);
+    assert.ok(types.includes('ประกันภัย'));
+    assert.ok(types.includes('สัญญา'));
   } finally {
     await unmount(app);
   }

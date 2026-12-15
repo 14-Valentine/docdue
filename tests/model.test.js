@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEMO_RECORDS, MAX_BUDGET, daysLeft, formatDate, formatDocumentTitle, formatBudget, formatBudgetSatang, formatExpiryMonth, getStatus, getAlertRisks, summarize, summarizeRisks, summarizeBudgets, buildExpiryTimeline, filterRecords, validateRecord, startYear, buildRecordIndex, documentTypeKey } from '../src/model.js';
+import { DEMO_RECORDS, MAX_BUDGET, daysLeft, formatDate, formatDocumentTitle, formatBudget, formatBudgetSatang, formatExpiryMonth, getStatus, isNotStarted, summarize, getAlertRisks, summarizeRisks, summarizeBudgets, buildExpiryTimeline, filterRecords, validateRecord, startYear, buildRecordIndex, documentTypeKey, clampRecordsPageState, MAX_REMINDER_ROUNDS, toggleReminderDay, snapshotRecordDraft, isRecordDraftDirty, documentTypesFromRecords, mergeDocumentRecords } from '../src/model.js';
 
 test('search, inclusive date bounds, branch/status filters, and both sort directions compose', () => {
   const rows = [
@@ -216,4 +216,67 @@ test('budget summaries keep exact satang across months and beyond safe Number in
   assert.equal(buckets[0].budgetSatang, expected);
   assert.equal(buckets[1].budgetSatang, 1n);
   assert.equal(formatBudgetSatang(totalBudgetSatang), '99,999,999,999,999.01');
+});
+
+test('future-start badge helper flags only active dated records starting after today', () => {
+  const today = '2027-05-06';
+  const base = { ...DEMO_RECORDS[0], lifecycle: 'active' };
+  assert.equal(isNotStarted({ ...base, startDate: '2027-05-07' }, today), true);
+  assert.equal(isNotStarted({ ...base, startDate: today }, today), false);
+  assert.equal(isNotStarted({ ...base, startDate: '2027-05-05' }, today), false);
+  assert.equal(isNotStarted({ ...base, expiryMode: 'undated', startDate: '2027-05-07', endDate: '' }, today), false);
+  assert.equal(isNotStarted({ ...base, lifecycle: 'archived', startDate: '2027-05-07' }, today), false);
+  assert.equal(getStatus({ ...base, startDate: '2027-05-07' }, today), 'soon');
+});
+
+test('reminder-day toggling enforces the 100-round cap while allowing deselection', () => {
+  const full = Array.from({ length: MAX_REMINDER_ROUNDS }, (_, index) => index);
+  const blocked = toggleReminderDay(full, 500);
+  assert.equal(blocked.days, full);
+  assert.match(blocked.error, /100/);
+  const removed = toggleReminderDay(full, 30);
+  assert.equal(removed.error, '');
+  assert.equal(removed.days.length, 99);
+  assert.equal(removed.days.includes(30), false);
+  const added = toggleReminderDay(removed.days, 500);
+  assert.equal(added.days.length, 100);
+  assert.equal(added.days.includes(500), true);
+});
+
+test('fast draft dirty checks normalize absent expiry mode and track field or attachment changes', () => {
+  const pristine = {
+    companyName: '', documentNumber: '', documentType: '', location: '', budget: '', name: '', detail: '',
+    branch: 'นวนคร', expiryMode: 'dated', startDate: '', endDate: '', notify: false, reminderDays: [30, 7], recipientIds: [],
+  };
+  const initial = snapshotRecordDraft(pristine);
+  assert.equal(isRecordDraftDirty(pristine, initial), false);
+  assert.equal(isRecordDraftDirty({ ...pristine, expiryMode: 'undated', reminderDays: [], recipientIds: [] }, initial), true);
+  assert.equal(isRecordDraftDirty({ ...pristine, expiryMode: 'dated' }, initial), false);
+  const legacyInitial = snapshotRecordDraft({ ...pristine, expiryMode: undefined });
+  assert.equal(isRecordDraftDirty({ ...pristine, expiryMode: 'dated' }, legacyInitial), false);
+  assert.equal(isRecordDraftDirty({ ...pristine, name: 'changed' }, initial), true);
+  assert.equal(isRecordDraftDirty({ ...pristine, reminderDays: [30] }, initial), true);
+  assert.equal(isRecordDraftDirty(pristine, initial, '7'), true);
+  assert.equal(isRecordDraftDirty(pristine, initial, '', { action: 'remove' }), true);
+});
+
+test('records page state clamps to the current page count and delta helpers merge active records', () => {
+  const state = { filterKey: 'same', page: 3 };
+  assert.deepEqual(clampRecordsPageState(state, 'same', 2), { filterKey: 'same', page: 2 });
+  assert.equal(clampRecordsPageState(state, 'same', 3), state);
+  assert.deepEqual(clampRecordsPageState(state, 'changed', 2), { filterKey: 'changed', page: 1 });
+
+  const first = DEMO_RECORDS[0];
+  const second = DEMO_RECORDS[1];
+  const created = mergeDocumentRecords([first], { operation: 'create', record: second, records: [second] });
+  assert.deepEqual(created.map(record => record.id), [first.id, second.id]);
+  const updated = mergeDocumentRecords(created, { operation: 'update', record: { ...second, name: 'Edited' }, records: [{ ...second, name: 'Edited' }] });
+  assert.equal(updated.find(record => record.id === second.id).name, 'Edited');
+  const renewed = mergeDocumentRecords(updated, { operation: 'renew', previousId: second.id, record: { ...second, id: 'new-id', name: 'Renewed' }, records: [{ ...second, id: 'new-id', name: 'Renewed' }] });
+  assert.deepEqual(renewed.map(record => record.id), [first.id, 'new-id']);
+  const closed = mergeDocumentRecords(renewed, { operation: 'close', record: null, records: [], removedId: 'new-id' });
+  assert.deepEqual(closed.map(record => record.id), [first.id]);
+  const removedUnavailable = mergeDocumentRecords(closed, { operation: 'update', record: null, records: [] }, first.id);
+  assert.deepEqual(removedUnavailable, []);
+  assert.deepEqual(documentTypesFromRecords([{ documentType: 'ประกันภัย' }, { documentType: 'สัญญา' }, { documentType: 'ประกันภัย' }, { documentType: '' }]), ['ประกันภัย', 'สัญญา']);
 });

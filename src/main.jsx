@@ -2,8 +2,8 @@ import React, { createContext, useCallback, useContext, useDeferredValue, useEff
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { LayoutDashboard, Files, Bell, BellOff, Building2, Plus, ArrowUpRight, ArrowRight, ChevronDown, Search, SlidersHorizontal, CalendarDays, Clock3, ShieldCheck, TriangleAlert, CircleCheck, X, Ellipsis, RotateCcw, Check, Info, FlaskConical, FileText, Users, Menu, ChevronRight, CircleHelp, Inbox, Send, Mail, UserRound, Hash, Tag, MapPin, Banknote, Database } from 'lucide-react';
-import { STATUS, formatDate, formatDocumentTitle, formatBudget, formatBudgetSatang, formatExpiryMonth, formatThaiDateTime, daysLeft, getStatus, summarize, summarizeRisks, summarizeBudgets, buildExpiryTimeline, filterRecords, isReminderDay, validateRecord, startYear, documentTypeKey, buildRecordIndex, buildRecipientMap, paginateRecords, syncRecordsPage, resolveRecordsPage, lazyDraftSnapshot, isDraftDirty, observeDialogs, RECORDS_PAGE_SIZE } from './model.js';
-import { IS_LIVE, loadBootstrap, saveDocument, closeDocument, renewDocument, getDocumentHistory, listArchivedDocuments, openDocumentAttachment, encodeAttachment, isAllowedAttachment, safeAppUrl, sanitizeAttachmentName } from './api.js';
+import { STATUS, formatDate, formatDocumentTitle, formatBudget, formatBudgetSatang, formatExpiryMonth, formatThaiDateTime, daysLeft, getStatus, summarize, summarizeRisks, summarizeBudgets, buildExpiryTimeline, filterRecords, isReminderDay, validateRecord, startYear, documentTypeKey, buildRecordIndex, buildRecipientMap, paginateRecords, clampRecordsPageState, isNotStarted, MAX_REMINDER_ROUNDS, toggleReminderDay, snapshotRecordDraft, isRecordDraftDirty, documentTypesFromRecords, mergeDocumentRecords, subscribeModalHost, RECORDS_PAGE_SIZE } from './model.js';
+import { IS_LIVE, loadBootstrap, saveDocument, closeDocument, renewDocument, getDocumentHistory, listArchivedDocuments, openDocumentAttachment, encodeAttachment, isAllowedAttachment, safeAppUrl, sanitizeAttachmentName, getSystemHealth } from './api.js';
 import RecipientsDialog, { useModal } from './RecipientsDialog.jsx';
 
 const DataContext = createContext(null);
@@ -23,7 +23,10 @@ function Icon({ icon: Component, ...props }) { return <Component size={20} strok
 function StatusBadge({ record }) {
   const { today, recordIndex } = useContext(DataContext);
   const status = STATUS[recordIndex?.get(record.id)?.status ?? getStatus(record, today)];
-  return <span className={`badge ${status.tone}`}><span className="status-dot" />{status.label}</span>;
+  return <span className="badge-stack">
+    {isNotStarted(record, today) && <span className="badge future-start" title="ยังไม่ถึงวันที่เริ่มต้น">ยังไม่เริ่ม</span>}
+    <span className={`badge ${status.tone}`}><span className="status-dot" />{status.label}</span>
+  </span>;
 }
 function Remaining({ record }) {
   const { today, recordIndex } = useContext(DataContext);
@@ -168,10 +171,9 @@ function RecordForm({ record, defaultBranch, documentTypes, renewing = false, on
   const endDateInputRef = useRef(null);
   const savedDatedRef = useRef(null);
   const backdropDown = useRef(false);
-  const [draft, setDraft] = useState(record ? { ...record, companyName: record.companyName || '', documentNumber: record.documentNumber || '', documentType: record.documentType || '', location: record.location || '', budget: record.budget === undefined || record.budget === null ? '' : String(record.budget), startDate: renewing ? '' : record.startDate, endDate: renewing ? '' : record.endDate, reminderDays: [...(record.reminderDays || [])], recipientIds: [...(record.recipientIds || [])] } : { companyName: '', documentNumber: '', documentType: '', location: '', budget: '', name: '', detail: '', branch: defaultBranch || BRANCHES[0], startDate: '', endDate: '', notify: IS_LIVE ? false : true, reminderDays: [30, 7], recipientIds: IS_LIVE ? [] : ['a'] });
-  const initialDraftSnapshot = useRef();
-  initialDraftSnapshot.current = lazyDraftSnapshot(draft, initialDraftSnapshot.current);
-  const draftSnapshot = useMemo(() => JSON.stringify(draft), [draft]);
+  const [draft, setDraft] = useState(record ? { ...record, companyName: record.companyName || '', documentNumber: record.documentNumber || '', documentType: record.documentType || '', location: record.location || '', budget: record.budget === undefined || record.budget === null ? '' : String(record.budget), expiryMode: record.expiryMode === 'undated' ? 'undated' : 'dated', startDate: renewing ? '' : record.startDate, endDate: renewing ? '' : record.endDate, reminderDays: [...(record.reminderDays || [])], recipientIds: [...(record.recipientIds || [])] } : { companyName: '', documentNumber: '', documentType: '', location: '', budget: '', name: '', detail: '', branch: defaultBranch || BRANCHES[0], expiryMode: 'dated', startDate: '', endDate: '', notify: IS_LIVE ? false : true, reminderDays: [30, 7], recipientIds: IS_LIVE ? [] : ['a'] });
+  const initialDraftSnapshot = useRef(null);
+  if (initialDraftSnapshot.current === null) initialDraftSnapshot.current = snapshotRecordDraft(draft);
   const [extraDay, setExtraDay] = useState('');
   const [attachmentChange, setAttachmentChange] = useState(null);
   const [error, setError] = useState('');
@@ -181,7 +183,7 @@ function RecordForm({ record, defaultBranch, documentTypes, renewing = false, on
   const [retryRequest, setRetryRequest] = useState(null);
   const [closeConfirm, setCloseConfirm] = useState(false);
   const [renewConfirm, setRenewConfirm] = useState(false);
-  const isDirty = isDraftDirty(draftSnapshot, initialDraftSnapshot.current, extraDay, attachmentChange);
+  const isDirty = isRecordDraftDirty(draft, initialDraftSnapshot.current, extraDay, attachmentChange);
   function requestClose() {
     if (saving) return;
     if (!isDirty && !uncertain) { onClose(); return; }
@@ -189,25 +191,39 @@ function RecordForm({ record, defaultBranch, documentTypes, renewing = false, on
   }
   const undated = !renewing && draft.expiryMode === 'undated';
   const previousEndDate = renewing && record.expiryMode !== 'undated' ? record.endDate : '';
-  const availableRecipientIds = new Set(RECIPIENTS.map(person => person.id));
-  const recipientOptions = IS_LIVE
-    ? recipientSettings.filter(person => (person.active && person.emailConfigured && availableRecipientIds.has(person.id)) || draft.recipientIds.includes(person.id))
-    : RECIPIENTS;
-  const readyRecipients = IS_LIVE ? recipientOptions.filter(person => person.active && person.emailConfigured && availableRecipientIds.has(person.id)) : recipientOptions;
-  const readyRecipientCount = readyRecipients.filter(person => draft.recipientIds.includes(person.id)).length;
-  const beforeDays = draft.reminderDays.filter(day => day > 0).sort((a, b) => a - b);
-  const reminderSummary = [
+  const recipientIds = draft.recipientIds;
+  const reminderDays = draft.reminderDays;
+  const availableRecipientIds = useMemo(() => new Set(RECIPIENTS.map(person => person.id)), [RECIPIENTS]);
+  const recipientOptions = useMemo(() => IS_LIVE
+    ? recipientSettings.filter(person => (person.active && person.emailConfigured && availableRecipientIds.has(person.id)) || recipientIds.includes(person.id))
+    : RECIPIENTS, [RECIPIENTS, recipientSettings, availableRecipientIds, recipientIds]);
+  const readyRecipients = useMemo(() => IS_LIVE ? recipientOptions.filter(person => person.active && person.emailConfigured && availableRecipientIds.has(person.id)) : recipientOptions, [recipientOptions, availableRecipientIds]);
+  const readyRecipientCount = useMemo(() => readyRecipients.filter(person => recipientIds.includes(person.id)).length, [readyRecipients, recipientIds]);
+  const beforeDays = useMemo(() => reminderDays.filter(day => day > 0).sort((a, b) => a - b), [reminderDays]);
+  const reminderSummary = useMemo(() => [
     beforeDays.length ? `เตือน ${beforeDays.join(' และ ')} วันก่อนหมดอายุ` : '',
-    draft.reminderDays.includes(0) ? 'เตือนวันครบกำหนด' : '',
-  ].filter(Boolean).join(' · ');
+    reminderDays.includes(0) ? 'เตือนวันครบกำหนด' : '',
+  ].filter(Boolean).join(' · '), [beforeDays, reminderDays]);
+  const presetDays = useMemo(() => [...new Set([30, 15, 7, 1, 0, ...reminderDays])].sort((a, b) => b - a), [reminderDays]);
+  const reminderCapReached = reminderDays.length >= MAX_REMINDER_ROUNDS;
   useModal(dialog);
   useEffect(() => { if (error) errorRef.current?.focus(); }, [error]);
-  const update = (key, value) => { if (saving || uncertain) return; setDraft(current => ({ ...current, [key]: value })); setError(''); setErrorCode(''); setRetryRequest(null); };
-  const toggle = (key, value) => {
+  const update = useCallback((key, value) => {
     if (saving || uncertain) return;
-    setDraft(current => ({ ...current, [key]: current[key].includes(value) ? current[key].filter(item => item !== value) : [...current[key], value] }));
+    setDraft(current => ({ ...current, [key]: value }));
     setError(''); setErrorCode(''); setRetryRequest(null);
-  };
+  }, [saving, uncertain]);
+  const toggle = useCallback((key, value) => {
+    if (saving || uncertain) return;
+    if (key === 'reminderDays') {
+      const nextSelection = toggleReminderDay(reminderDays, value);
+      if (nextSelection.error) { setError(nextSelection.error); setErrorCode(''); setRetryRequest(null); return; }
+      setDraft(current => ({ ...current, reminderDays: nextSelection.days }));
+    } else {
+      setDraft(current => ({ ...current, [key]: current[key].includes(value) ? current[key].filter(item => item !== value) : [...current[key], value] }));
+    }
+    setError(''); setErrorCode(''); setRetryRequest(null);
+  }, [saving, uncertain, reminderDays]);
   function changeExpiry(value) {
     if (saving || uncertain) return;
     if (value === 'undated') {
@@ -220,7 +236,7 @@ function RecordForm({ record, defaultBranch, documentTypes, renewing = false, on
         expiryMode: 'dated',
         endDate: restored?.endDate || '',
         notify: restored?.notify ?? false,
-        reminderDays: restored?.reminderDays?.length ? [...restored.reminderDays] : [30, 7],
+        reminderDays: restored?.reminderDays ? [...restored.reminderDays] : [30, 7],
         recipientIds: restored?.recipientIds ? [...restored.recipientIds] : [],
       }));
     }
@@ -245,8 +261,8 @@ function RecordForm({ record, defaultBranch, documentTypes, renewing = false, on
     if (saving || uncertain) return;
     const day = Number(extraDay);
     if (!/^\d+$/.test(extraDay) || !isReminderDay(day)) { setError('กรุณาระบุจำนวนวันเป็นจำนวนเต็มตั้งแต่ 0 ขึ้นไป'); return; }
-    if (!draft.reminderDays.includes(day) && draft.reminderDays.length >= 100) { setError('เลือกรอบแจ้งเตือนได้สูงสุด 100 รอบ'); return; }
-    update('reminderDays', [...new Set([...draft.reminderDays, day])].sort((a, b) => b - a)); setExtraDay('');
+    if (!reminderDays.includes(day) && reminderDays.length >= MAX_REMINDER_ROUNDS) { setError('เลือกรอบแจ้งเตือนได้สูงสุด 100 รอบ'); return; }
+    update('reminderDays', [...new Set([...reminderDays, day])].sort((a, b) => b - a)); setExtraDay('');
   }
   async function submit(event) {
     event.preventDefault();
@@ -292,9 +308,8 @@ function RecordForm({ record, defaultBranch, documentTypes, renewing = false, on
       setError(saveError.message);
       setErrorCode(saveError.code || '');
       const keepRetryForAttachmentBusy = saveError.code === 'BUSY' && request?.attachment?.action === 'replace';
-      if (saveError.uncertain) {
-        setUncertain(true);
-      } else if (!keepRetryForAttachmentBusy) {
+      setUncertain(Boolean(saveError.uncertain));
+      if (!saveError.uncertain && !keepRetryForAttachmentBusy) {
         setRetryRequest(null);
       }
     } finally {
@@ -302,6 +317,12 @@ function RecordForm({ record, defaultBranch, documentTypes, renewing = false, on
       setSaving(false);
     }
   }
+  const documentTypeOptions = useMemo(() => documentTypes.map(type => <option key={type} value={type} />), [documentTypes]);
+  const reminderChipElements = useMemo(() => presetDays.map(day => {
+    const selected = reminderDays.includes(day);
+    return <button disabled={saving || uncertain || (!selected && reminderCapReached)} type="button" key={day} aria-pressed={selected} className={`day-chip ${selected ? 'selected' : ''}`} onClick={() => toggle('reminderDays', day)}>{selected && <Icon icon={Check} size={14} />}{day === 0 ? 'วันครบกำหนด' : `${day} วัน`}</button>;
+  }), [presetDays, reminderDays, saving, uncertain, reminderCapReached, toggle]);
+  const recipientOptionElements = useMemo(() => recipientOptions.map((person, index) => <label className={`recipient-option ${recipientIds.includes(person.id) ? 'selected' : ''}`} key={person.id}><input disabled={saving || uncertain || ((person.active === false || (IS_LIVE && (!person.emailConfigured || !availableRecipientIds.has(person.id)))) && !recipientIds.includes(person.id))} type="checkbox" checked={recipientIds.includes(person.id)} onChange={() => toggle('recipientIds', person.id)} /><span className={`avatar person-${index}`} aria-hidden="true">{person.name.slice(0,1)}</span><span>{person.name}<small>{person.active === false ? 'ปิดใช้งาน • ยกเลิกการเลือกได้' : IS_LIVE && !person.emailConfigured ? 'ต้องตั้งค่าอีเมลก่อน' : IS_LIVE && !availableRecipientIds.has(person.id) ? 'รอยืนยันสถานะผู้รับ' : 'พร้อมรับอีเมล'}</small></span></label>), [recipientOptions, recipientIds, saving, uncertain, availableRecipientIds, toggle]);
   return <dialog ref={dialog} className="record-dialog" aria-labelledby="form-title" onCancel={event => { event.preventDefault(); requestClose(); }} onPointerDown={event => { backdropDown.current = isBackdropPointerDown(event); }} onClick={event => { if (backdropDown.current && event.target === event.currentTarget) requestClose(); backdropDown.current = false; }}>
     <form onSubmit={submit} noValidate>
       <div className="dialog-header"><div><h2 id="form-title">{renewing ? 'ต่ออายุเอกสาร' : record ? 'แก้ไขเอกสาร' : 'เพิ่มเอกสาร'}</h2></div><button type="button" className="icon-button" aria-label="ปิดฟอร์ม" disabled={saving} onClick={requestClose}><Icon icon={X} /></button></div>
@@ -323,11 +344,11 @@ function RecordForm({ record, defaultBranch, documentTypes, renewing = false, on
           <label className="field">เลขที่เอกสาร<input disabled={saving || uncertain} maxLength={150} placeholder="เช่น DOC-001" value={draft.documentNumber} onChange={e => update('documentNumber', e.target.value)} /></label>
         </div>
         <label className="field">ประเภท<input list="document-types" disabled={saving || uncertain} maxLength={100} placeholder="เช่น สัญญา, ใบอนุญาต, ประกันภัย" value={draft.documentType ?? ''} onChange={e => update('documentType', e.target.value)} /></label>
-        <datalist id="document-types">{documentTypes.map(type => <option key={type} value={type} />)}</datalist>
+        <datalist id="document-types">{documentTypeOptions}</datalist>
         <div className="form-section-title"><h3>สถานที่และระยะเวลา</h3></div>
         <div className="form-grid">
           <label className="field">สถานที่<input disabled={saving || uncertain} maxLength={250} placeholder="เช่น สำนักงานใหญ่, คลังสินค้า" value={draft.location ?? ''} onChange={e => update('location', e.target.value)} /></label>
-          <label className="field">ปี พ.ศ.<input readOnly placeholder="คำนวณจากวันที่เริ่มต้น" value={startYear(draft.startDate)} /></label>
+          <label className="field">ปี พ.ศ.<input readOnly placeholder={record ? 'คำนวณจากวันที่เริ่มต้น' : 'คำนวณจากวันที่สิ้นสุด'} value={startYear(record ? draft.startDate : draft.endDate)} /><small>{record ? 'ใช้ปีของวันที่เริ่มต้นของรายการที่บันทึก' : 'ใช้ปีของวันที่สิ้นสุดก่อนบันทึก'}</small></label>
         </div>
         {!renewing && <label className="field">การหมดอายุ<select disabled={saving || uncertain} value={undated ? 'undated' : 'dated'} onChange={event => changeExpiry(event.target.value)}>
           <option value="dated">มีวันหมดอายุ</option><option value="undated">ไม่มีวันหมดอายุ</option>
@@ -358,9 +379,9 @@ function RecordForm({ record, defaultBranch, documentTypes, renewing = false, on
           <button type="button" className="button secondary small" disabled={saving || uncertain} onClick={onOpenRecipients}>จัดการผู้รับอีเมล</button>
         </div>}
         {draft.notify && <>
-          <fieldset className="reminder-fieldset"><legend>แจ้งเตือนล่วงหน้า <small>เลือกได้หลายรอบ</small></legend><div className="day-options">{[...new Set([30, 15, 7, 1, 0, ...draft.reminderDays])].sort((a, b) => b - a).map(day => <button disabled={saving || uncertain} type="button" key={day} aria-pressed={draft.reminderDays.includes(day)} className={`day-chip ${draft.reminderDays.includes(day) ? 'selected' : ''}`} onClick={() => toggle('reminderDays', day)}>{draft.reminderDays.includes(day) && <Icon icon={Check} size={14} />}{day === 0 ? 'วันครบกำหนด' : `${day} วัน`}</button>)}</div><div className="custom-day"><input disabled={saving || uncertain} aria-label="จำนวนวันแจ้งเตือนเอง" type="number" min="0" step="1" placeholder="กำหนดจำนวนวันเอง" value={extraDay} onChange={e => { if (!saving && !uncertain) { setExtraDay(e.target.value); setError(''); } }} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addDay(); } }} /><button disabled={saving || uncertain} type="button" className="button secondary small" onClick={addDay}><Icon icon={Plus} size={16} />เพิ่ม</button></div></fieldset>
+          <fieldset className="reminder-fieldset"><legend>แจ้งเตือนล่วงหน้า <small>เลือกได้หลายรอบ</small></legend><div className="day-options">{reminderChipElements}</div><div className="custom-day"><input disabled={saving || uncertain} aria-label="จำนวนวันแจ้งเตือนเอง" type="number" min="0" step="1" placeholder="กำหนดจำนวนวันเอง" value={extraDay} onChange={e => { if (!saving && !uncertain) { setExtraDay(e.target.value); setError(''); } }} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addDay(); } }} /><button disabled={saving || uncertain} type="button" className="button secondary small" onClick={addDay}><Icon icon={Plus} size={16} />เพิ่ม</button></div></fieldset>
           {recipientOptions.length > 0 &&
-          <fieldset className="recipient-fieldset"><legend>ผู้รับแจ้งเตือน </legend><div className="recipient-options">{recipientOptions.map((person, index) => <label className={`recipient-option ${draft.recipientIds.includes(person.id) ? 'selected' : ''}`} key={person.id}><input disabled={saving || uncertain || ((person.active === false || (IS_LIVE && (!person.emailConfigured || !availableRecipientIds.has(person.id)))) && !draft.recipientIds.includes(person.id))} type="checkbox" checked={draft.recipientIds.includes(person.id)} onChange={() => toggle('recipientIds', person.id)} /><span className={`avatar person-${index}`} aria-hidden="true">{person.name.slice(0,1)}</span><span>{person.name}<small>{person.active === false ? 'ปิดใช้งาน • ยกเลิกการเลือกได้' : IS_LIVE && !person.emailConfigured ? 'ต้องตั้งค่าอีเมลก่อน' : IS_LIVE && !availableRecipientIds.has(person.id) ? 'รอยืนยันสถานะผู้รับ' : 'พร้อมรับอีเมล'}</small></span></label>)}</div></fieldset>
+          <fieldset className="recipient-fieldset"><legend>ผู้รับแจ้งเตือน </legend><div className="recipient-options">{recipientOptionElements}</div></fieldset>
           }
           <div className="message-preview" aria-live="polite"><Icon icon={Bell} size={18} /><p>{reminderSummary || 'ยังไม่ได้เลือกรอบเตือน'} · {readyRecipientCount ? `ผู้รับ ${readyRecipientCount} คน` : 'ยังไม่ได้เลือกผู้รับ'}</p></div>
         </>}
@@ -796,13 +817,7 @@ function UrgentDocuments({ records, branch, count, filtered = false, hasAnyRecor
 function ToastBanner({ toast, onDismiss }) {
   const ref = useRef(null);
   const [portalHost, setPortalHost] = useState(null);
-  useLayoutEffect(() => {
-    const root = document.getElementById('root') || document.body;
-    let handleMutations = () => {};
-    const observer = new MutationObserver(mutations => handleMutations(mutations));
-    handleMutations = observeDialogs({ root, observer, document, onDialogs: setPortalHost });
-    return () => observer.disconnect();
-  }, []);
+  useLayoutEffect(() => subscribeModalHost(setPortalHost), []);
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node || typeof node.showPopover !== 'function') return;
@@ -813,6 +828,38 @@ function ToastBanner({ toast, onDismiss }) {
   return portalHost ? createPortal(banner, portalHost) : banner;
 }
 
+function isBootstrapPayload(data) {
+  return Boolean(data && data.mode === 'live' && data.readOnly === false && Array.isArray(data.records) && Array.isArray(data.branches) && Array.isArray(data.recipients) && typeof data.user?.email === 'string' && typeof data.today === 'string');
+}
+
+function mergeRecipientDeltaState(current, data) {
+  const recipient = data.recipient;
+  const recipientSettings = Array.isArray(current.recipientSettings) ? [...current.recipientSettings] : [];
+  const index = recipientSettings.findIndex(person => person.id === recipient.id);
+  if (index >= 0) recipientSettings[index] = recipient;
+  else recipientSettings.push(recipient);
+  const ready = recipient.active === true && recipient.emailConfigured === true;
+  const existingRecipients = Array.isArray(current.recipients) ? current.recipients : [];
+  const recipients = [];
+  let found = false;
+  for (const person of existingRecipients) {
+    if (person.id !== recipient.id) {
+      recipients.push(person);
+      continue;
+    }
+    found = true;
+    if (ready) recipients.push({ id: recipient.id, name: recipient.name });
+  }
+  if (ready && !found) recipients.push({ id: recipient.id, name: recipient.name });
+  return {
+    ...current,
+    recipients,
+    recipientSettings,
+    today: data.today || current.today,
+    serverTime: data.serverTime ?? current.serverTime,
+  };
+}
+
 function App() {
   const [displayDay, setDisplayDay] = useState(null);
   const [bootstrap, setBootstrap] = useState(null);
@@ -821,6 +868,9 @@ function App() {
   const [loadAttempt, setLoadAttempt] = useState(0);
   const hasBootstrap = useRef(false);
   const bootstrapEpoch = useRef(0);
+  const recordsRef = useRef([]);
+  const healthEpoch = useRef(0);
+  const mountedRef = useRef(true);
   const [page, setPage] = useState('dashboard');
   const [showArchived, setShowArchived] = useState(false);
   const [archiveInput, setArchiveInput] = useState('');
@@ -900,6 +950,7 @@ function App() {
     loadBootstrap().then(data => {
       if (!active || epoch !== bootstrapEpoch.current) return;
       hasBootstrap.current = true;
+      recordsRef.current = data.records;
       setBootstrap(data);
       setRecords(data.records);
     }).catch(error => {
@@ -912,7 +963,7 @@ function App() {
     return () => { active = false; };
   }, [loadAttempt]);
   useEffect(() => { if (toast) { const timer = setTimeout(() => setToast(null), 4500); return () => clearTimeout(timer); } }, [toast]);
-  useEffect(() => { setRecordsPage(current => syncRecordsPage(current, recordsFilterKey)); }, [recordsFilterKey]);
+  useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
   const serverTime = bootstrap?.serverTime;
   const serverDay = bootstrap?.today;
   useEffect(() => {
@@ -992,12 +1043,45 @@ function App() {
   }
   const addRecord = useCallback(() => setForm({ record: null, branch }), [branch]);
   function openRenewal(record) { setForm({ record, renewing: true }); }
+  async function refreshSystemHealth() {
+    if (!IS_LIVE) return;
+    const epoch = ++healthEpoch.current;
+    try {
+      const health = await getSystemHealth();
+      if (!mountedRef.current || epoch !== healthEpoch.current) return;
+      setBootstrap(current => current ? {
+        ...current,
+        today: health.today || current.today,
+        serverTime: health.serverTime ?? current.serverTime,
+        notificationHealth: health.notificationHealth ?? current.notificationHealth,
+        storageHealth: health.storageHealth ?? current.storageHealth,
+      } : current);
+    } catch (_) {}
+  }
+  function applyDocumentDelta(data, fallbackId = '') {
+    const nextRecords = mergeDocumentRecords(recordsRef.current, data, fallbackId);
+    recordsRef.current = nextRecords;
+    setRecords(nextRecords);
+    setBootstrap(current => current ? {
+      ...current,
+      today: data.today || current.today,
+      serverTime: data.serverTime ?? current.serverTime,
+      documentTypes: documentTypesFromRecords(nextRecords),
+    } : current);
+  }
   async function saveRecord(draft, request) {
     if (IS_LIVE) {
       const data = await saveDocument(request);
       bootstrapEpoch.current += 1;
       setRefreshing(false);
-      setBootstrap(data); setRecords(data.records); setForm(null);
+      if (isBootstrapPayload(data)) {
+        recordsRef.current = data.records;
+        setBootstrap(data); setRecords(data.records);
+      } else {
+        applyDocumentDelta(data, draft?.id);
+        refreshSystemHealth();
+      }
+      setForm(null);
       if (!draft.id && showArchived) setShowArchived(false);
       setToast({ type: 'success', message: draft.id ? 'บันทึกการแก้ไขแล้ว' : 'เพิ่มรายการแล้ว' });
       return;
@@ -1008,7 +1092,9 @@ function App() {
       attachment: change.action === 'remove' ? null : { name: change.file.name, size: change.file.size },
       demoFile: change.action === 'remove' ? null : change.file,
     } : draft;
-    setRecords(current => saved.id ? current.map(item => item.id === saved.id ? saved : item) : [...current, { ...saved, id: crypto.randomUUID() }]);
+    const nextRecords = saved.id ? recordsRef.current.map(item => item.id === saved.id ? saved : item) : [...recordsRef.current, { ...saved, id: crypto.randomUUID() }];
+    recordsRef.current = nextRecords;
+    setRecords(nextRecords);
     setForm(null);
     if (!draft.id && showArchived) setShowArchived(false);
     setToast({ type: 'success', message: draft.id ? 'แก้ไขข้อมูลตัวอย่างแล้ว' : 'เพิ่มรายการตัวอย่างแล้ว' });
@@ -1018,12 +1104,26 @@ function App() {
     const data = await renewDocument(request);
     bootstrapEpoch.current += 1;
     setRefreshing(false);
-    setBootstrap(data); setRecords(data.records); setForm(null); setHistoryTarget(null); setToast({ type: 'success', message: 'ต่ออายุเอกสารแล้ว' });
+    if (isBootstrapPayload(data)) {
+      recordsRef.current = data.records;
+      setBootstrap(data); setRecords(data.records);
+    } else {
+      applyDocumentDelta(data, request?.id);
+      refreshSystemHealth();
+    }
+    setForm(null); setHistoryTarget(null); setToast({ type: 'success', message: 'ต่ออายุเอกสารแล้ว' });
   }
   function saveRecipientSettings(data) {
     bootstrapEpoch.current += 1;
     setRefreshing(false);
-    setBootstrap(data); setRecords(data.records); setToast({ type: 'success', message: 'บันทึกผู้รับอีเมลแล้ว' });
+    if (isBootstrapPayload(data)) {
+      recordsRef.current = data.records;
+      setBootstrap(data); setRecords(data.records);
+    } else {
+      setBootstrap(current => current ? mergeRecipientDeltaState(current, data) : current);
+      refreshSystemHealth();
+    }
+    setToast({ type: 'success', message: 'บันทึกผู้รับอีเมลแล้ว' });
   }
   function saveOrRenew(draft, request, renewing) { return renewing ? renewRecord(draft, request) : saveRecord(draft, request); }
   async function closeRecord() {
@@ -1034,12 +1134,27 @@ function App() {
       if (!closeRequest.current || closeRequest.current.id !== closeTarget.id || closeRequest.current.revision !== closeTarget.revision || closeRequest.current.closeNote !== closeNote.trim()) {
         closeRequest.current = { requestId: crypto.randomUUID(), id: closeTarget.id, revision: closeTarget.revision, closeNote: closeNote.trim() };
       }
-      try { const data = await closeDocument(closeRequest.current); bootstrapEpoch.current += 1; setRefreshing(false); setBootstrap(data); setRecords(data.records); setCloseTarget(null); closeRequest.current = null; setCloseUncertain(false); setCloseError(''); setCloseErrorCode(''); setToast({ type: 'success', message: 'ปิดรายการแล้ว' }); }
+      const closingId = closeTarget.id;
+      try {
+        const data = await closeDocument(closeRequest.current);
+        bootstrapEpoch.current += 1;
+        setRefreshing(false);
+        if (isBootstrapPayload(data)) {
+          recordsRef.current = data.records;
+          setBootstrap(data); setRecords(data.records);
+        } else {
+          applyDocumentDelta(data, closingId);
+          refreshSystemHealth();
+        }
+        setCloseTarget(null); closeRequest.current = null; setCloseUncertain(false); setCloseError(''); setCloseErrorCode(''); setToast({ type: 'success', message: 'ปิดรายการแล้ว' });
+      }
       catch (error) { setCloseError(error.message); setCloseErrorCode(error.code || ''); setCloseUncertain(Boolean(error.uncertain)); if (!error.uncertain) closeRequest.current = null; }
       finally { closePending.current = false; setClosing(false); }
       return;
     }
-    setRecords(current => current.filter(item => item.id !== closeTarget.id)); setCloseTarget(null); closePending.current = false; setClosing(false); setToast({ type: 'success', message: 'ปิดรายการตัวอย่างแล้ว' });
+    const nextRecords = recordsRef.current.filter(item => item.id !== closeTarget.id);
+    recordsRef.current = nextRecords;
+    setRecords(nextRecords); setCloseTarget(null); closePending.current = false; setClosing(false); setToast({ type: 'success', message: 'ปิดรายการตัวอย่างแล้ว' });
   }
   function reloadLatest() { setLoadAttempt(value => value + 1); setForm(null); setCloseTarget(null); closeRequest.current = null; setCloseError(''); setCloseErrorCode(''); setCloseUncertain(false); }
   const refreshData = useCallback(() => setLoadAttempt(value => value + 1), []);
@@ -1108,7 +1223,8 @@ function App() {
   ] : [];
   const visibleRecordTotal = visibleRecords.length;
   const recordPageCount = Math.max(1, Math.ceil(visibleRecordTotal / RECORDS_PAGE_SIZE));
-  const currentRecordsPage = resolveRecordsPage(recordsPage, recordsFilterKey, recordPageCount);
+  const currentRecordsPage = Math.min(Math.max(1, Math.trunc(Number(recordsPage.filterKey === recordsFilterKey ? recordsPage.page : 1)) || 1), recordPageCount);
+  useEffect(() => { setRecordsPage(current => clampRecordsPageState(current, recordsFilterKey, recordPageCount)); }, [recordsFilterKey, recordPageCount]);
   const pagedRecords = useMemo(() => paginateRecords(visibleRecords, currentRecordsPage).records, [visibleRecords, currentRecordsPage]);
   const dataContextValue = useMemo(() => ({
     ...bootstrap,
@@ -1161,7 +1277,7 @@ function App() {
 
         {page === 'dashboard' ? <>
           <div className={`dashboard-filters ${hasDashboardFilters ? 'has-clear' : ''}`}>
-            <label className="field">ปี พ.ศ.<select aria-label="ปี พ.ศ." value={year} onChange={event => setYear(event.target.value)}><option value="">ทุกปี</option>{year && !years.includes(Number(year)) && <option value={year}>{year}</option>}{years.map(item => <option key={item}>{item}</option>)}</select></label>
+            <label className="field">ปี พ.ศ.<select aria-label="ปี พ.ศ." value={year} onChange={event => setYear(event.target.value)}><option value="">ทุกปี</option>{year && !years.includes(year) && <option value={year}>{year}</option>}{years.map(item => <option key={item}>{item}</option>)}</select></label>
             <label className="field">ประเภท<select aria-label="ประเภท" value={documentType} onChange={event => setDocumentType(event.target.value)}><option value="">ทุกประเภท</option>{documentType && !typesByKey.has(documentType) && <option value={documentType}>{documentType}</option>}{documentTypes.map(item => <option key={documentTypeKey(item)} value={documentTypeKey(item)}>{item}</option>)}</select></label>
             <label className="field">สาขา<select aria-label="กรองสาขา" value={branch} onChange={event => setBranch(event.target.value)}>{branchOptions}</select></label>
             {hasDashboardFilters && <button type="button" className="button secondary dashboard-clear" onClick={clearDashboardFilters}><Icon icon={X} size={15} />ล้างตัวกรอง</button>}
@@ -1212,7 +1328,7 @@ function App() {
           </div>
           <div className="records-filters">
             <label className="search-box"><Icon icon={Search} size={17} /><span className="sr-only">ค้นหารายการ</span><input placeholder="ค้นหาบริษัท ชื่อเอกสาร เลขที่เอกสาร หรือรายละเอียด…" aria-label="ค้นหารายการ" value={search} onChange={e => setSearch(e.target.value)} /></label>
-            <label className="sort-select"><span className="sr-only">กรองปี พ.ศ.</span><select aria-label="ปี พ.ศ." value={year} onChange={event => setYear(event.target.value)}><option value="">ทุกปี พ.ศ.</option>{year && !years.includes(Number(year)) && <option value={year}>พ.ศ. {year}</option>}{years.map(item => <option key={item} value={item}>พ.ศ. {item}</option>)}</select></label>
+            <label className="sort-select"><span className="sr-only">กรองปี พ.ศ.</span><select aria-label="ปี พ.ศ." value={year} onChange={event => setYear(event.target.value)}><option value="">ทุกปี พ.ศ.</option>{year && !years.includes(year) && <option value={year}>พ.ศ. {year}</option>}{years.map(item => <option key={item} value={item}>พ.ศ. {item}</option>)}</select></label>
             <label className="sort-select"><span className="sr-only">กรองประเภท</span><select aria-label="ประเภท" value={documentType} onChange={event => setDocumentType(event.target.value)}><option value="">ทุกประเภท</option>{documentType && !typesByKey.has(documentType) && <option value={documentType}>{documentType}</option>}{documentTypes.map(item => <option key={documentTypeKey(item)} value={documentTypeKey(item)}>{item}</option>)}</select></label>
             <button type="button" className={`button secondary filter-button ${showDates ? 'is-active' : ''}`} aria-expanded={showDates} onClick={() => setShowDates(!showDates)}><Icon icon={SlidersHorizontal} size={16} />ช่วงวันที่{(from || to) && <span className="filter-dot" />}</button>
             <label className="sort-select"><span className="sr-only">เรียงวันสิ้นสุด</span><select aria-label="เรียงวันสิ้นสุด" value={sort} onChange={e => setSort(e.target.value)}><option value="asc">ครบกำหนดใกล้สุด</option><option value="desc">ครบกำหนดไกลสุด</option></select></label>

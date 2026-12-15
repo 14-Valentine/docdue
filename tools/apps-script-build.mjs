@@ -34,6 +34,7 @@ export async function buildInput() {
       .replace(reactImport, '')
       .replace(iconsImport, '')
       .replace(/^import \{ saveRecipient, sendEmailTest \} from '(?:\.|\/src)\/api\.js';\r?\n/m, '')
+      .replace(/^import \{ setModalOpen \} from '(?:\.|\/src)\/model\.js';\r?\n/m, '')
       .replace(/^export function useModal/m, 'function useModal')
       .replace(/^export default function RecipientsDialog/m, 'function RecipientsDialog'),
     main

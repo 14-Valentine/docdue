@@ -82,6 +82,12 @@ export function getStatus(record, today = DEMO_TODAY) {
   return remaining <= threshold ? 'soon' : 'normal';
 }
 
+export function isNotStarted(record, today = DEMO_TODAY) {
+  if (!record || record.expiryMode === 'undated' || (record.lifecycle && record.lifecycle !== 'active')) return false;
+  if (typeof record.startDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(record.startDate)) return false;
+  return typeof today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(today) && record.startDate > today;
+}
+
 export function summarize(records, today = DEMO_TODAY, index = null) {
   return records.reduce((totals, record) => {
     totals.total += 1;
@@ -141,12 +147,136 @@ export function resolveRecordsPage(state, filterKey, pageCount = 1) {
   return Math.min(Math.max(1, Math.trunc(Number(requested)) || 1), Math.max(1, Math.trunc(Number(pageCount)) || 1));
 }
 
+export function clampRecordsPageState(state, filterKey, pageCount = 1) {
+  const synced = syncRecordsPage(state, filterKey);
+  const page = resolveRecordsPage(synced, filterKey, pageCount);
+  return synced.page === page ? synced : { ...synced, page };
+}
+
+export const MAX_REMINDER_ROUNDS = 100;
+
+export function toggleReminderDay(days, day) {
+  const list = Array.isArray(days) ? days : [];
+  if (list.includes(day)) return { days: list.filter(item => item !== day), error: '' };
+  if (list.length >= MAX_REMINDER_ROUNDS) return { days: list, error: 'เลือกรอบแจ้งเตือนได้สูงสุด 100 รอบ' };
+  return { days: [...list, day], error: '' };
+}
+
+const DRAFT_FIELDS = ['companyName', 'documentNumber', 'documentType', 'location', 'budget', 'name', 'detail', 'branch', 'startDate', 'endDate', 'notify', 'reminderDays', 'recipientIds'];
+
+export function snapshotRecordDraft(draft) {
+  const snapshot = {};
+  for (const field of DRAFT_FIELDS) {
+    const value = draft?.[field];
+    if (field === 'reminderDays' || field === 'recipientIds') snapshot[field] = Array.isArray(value) ? [...value] : [];
+    else if (field === 'budget') snapshot[field] = value === undefined || value === null ? '' : String(value);
+    else if (field === 'notify') snapshot[field] = Boolean(value);
+    else snapshot[field] = value === undefined || value === null ? '' : value;
+  }
+  snapshot.expiryMode = draft?.expiryMode === 'undated' ? 'undated' : 'dated';
+  return snapshot;
+}
+
+export function isRecordDraftDirty(draft, initialSnapshot, extraDay = '', attachmentChange = null) {
+  if (extraDay !== '' || attachmentChange !== null) return true;
+  if (!initialSnapshot) return false;
+  const current = snapshotRecordDraft(draft);
+  for (const field of DRAFT_FIELDS) {
+    const left = current[field];
+    const right = initialSnapshot[field];
+    if (Array.isArray(left) || Array.isArray(right)) {
+      if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return true;
+      for (let index = 0; index < left.length; index += 1) {
+        if (left[index] !== right[index]) return true;
+      }
+    } else if (left !== right) return true;
+  }
+  return current.expiryMode !== initialSnapshot.expiryMode;
+}
+
+export function documentTypesFromRecords(records) {
+  const values = new Map();
+  for (const record of Array.isArray(records) ? records : []) {
+    const type = typeof record?.documentType === 'string' ? record.documentType.trim() : '';
+    const key = documentTypeKey(type);
+    if (key && !values.has(key)) values.set(key, type);
+  }
+  return [...values.values()].sort((a, b) => a.localeCompare(b, 'th'));
+}
+
+function upsertDocuments(records, incoming) {
+  let next = records;
+  for (const record of incoming) {
+    const index = next.findIndex(item => item.id === record.id);
+    next = index === -1 ? [...next, record] : next.map((item, itemIndex) => itemIndex === index ? record : item);
+  }
+  return next;
+}
+
+export function mergeDocumentRecords(currentRecords, delta, fallbackId = '') {
+  const list = Array.isArray(currentRecords) ? currentRecords : [];
+  const incoming = [];
+  const seen = new Set();
+  for (const record of [delta?.record, ...(Array.isArray(delta?.records) ? delta.records : [])]) {
+    if (record && typeof record.id === 'string' && record.id && !seen.has(record.id)) {
+      seen.add(record.id);
+      incoming.push(record);
+    }
+  }
+  if (delta?.operation === 'close') {
+    const removedId = typeof delta.removedId === 'string' && delta.removedId ? delta.removedId : fallbackId;
+    return removedId ? list.filter(record => record.id !== removedId) : list;
+  }
+  if (delta?.operation === 'renew') {
+    const previousId = typeof delta.previousId === 'string' && delta.previousId ? delta.previousId : '';
+    const base = previousId ? list.filter(record => record.id !== previousId) : list;
+    return upsertDocuments(base, incoming);
+  }
+  if (incoming.length) return upsertDocuments(list, incoming);
+  if (delta?.operation === 'update' && fallbackId) return list.filter(record => record.id !== fallbackId);
+  return list;
+}
+
 export function lazyDraftSnapshot(draft, snapshot) {
   return snapshot === undefined ? JSON.stringify(draft) : snapshot;
 }
 
 export function isDraftDirty(draftSnapshot, initialSnapshot, extraDay = '', attachmentChange = null) {
   return draftSnapshot !== initialSnapshot || extraDay !== '' || attachmentChange !== null;
+}
+
+const openModalNodes = new Set();
+const modalHostListeners = new Set();
+
+export function currentModalHost() {
+  let host = null;
+  for (const node of openModalNodes) {
+    if (!node) continue;
+    if (node.isConnected === false) {
+      openModalNodes.delete(node);
+      continue;
+    }
+    if (node.open) host = node;
+  }
+  return host;
+}
+
+export function subscribeModalHost(listener) {
+  modalHostListeners.add(listener);
+  listener(currentModalHost());
+  return () => modalHostListeners.delete(listener);
+}
+
+export function setModalOpen(node, open) {
+  if (!node) return;
+  if (open) {
+    openModalNodes.delete(node);
+    openModalNodes.add(node);
+  } else {
+    openModalNodes.delete(node);
+  }
+  const host = currentModalHost();
+  for (const listener of modalHostListeners) listener(host);
 }
 
 export function collectAddedDialogs(nodes) {

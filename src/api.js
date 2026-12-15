@@ -104,7 +104,57 @@ function callServer(method, payload, { run = globalThis.google?.script?.run, tim
   });
 }
 
-function readWriteResponse(response) {
+const LIVE_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+function malformedWriteError() {
+  const error = new Error('ข้อมูลตอบกลับหลังบันทึกไม่ครบ อาจบันทึกข้อมูลแล้ว ให้ลองส่งคำขอเดิมอีกครั้ง หรือโหลดข้อมูลล่าสุด');
+  error.code = 'MALFORMED_RESPONSE';
+  error.uncertain = true;
+  return error;
+}
+
+function isFullBootstrapData(data) {
+  return Boolean(data && data.mode === 'live' && data.readOnly === false && Array.isArray(data.records) && Array.isArray(data.branches) && Array.isArray(data.recipients) && typeof data.user?.email === 'string' && LIVE_DATE_PATTERN.test(data.today));
+}
+
+function isValidDeltaRecord(record) {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return false;
+  if (typeof record.id !== 'string' || !record.id) return false;
+  if (!Number.isSafeInteger(record.revision) || record.revision < 1) return false;
+  if (record.expiryMode !== undefined && record.expiryMode !== 'dated' && record.expiryMode !== 'undated') return false;
+  if (record.expiryMode === 'undated' && record.endDate !== undefined && record.endDate !== '') return false;
+  if (record.expiryMode === 'dated' && record.endDate !== undefined && !LIVE_DATE_PATTERN.test(record.endDate)) return false;
+  return true;
+}
+
+function isValidDeltaData(data, operations) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+  if (data.mode !== 'live' || !LIVE_DATE_PATTERN.test(data.today) || typeof data.serverTime !== 'number' || !Number.isFinite(data.serverTime)) return false;
+  if (!operations.includes(data.operation)) return false;
+  if (data.operation === 'recipient-create' || data.operation === 'recipient-update') {
+    const recipient = data.recipient;
+    return Boolean(recipient && typeof recipient === 'object' && !Array.isArray(recipient) &&
+      typeof recipient.id === 'string' && recipient.id &&
+      typeof recipient.name === 'string' &&
+      typeof recipient.active === 'boolean' &&
+      typeof recipient.emailConfigured === 'boolean' &&
+      typeof recipient.version === 'string' && /^[0-9a-f]{64}$/.test(recipient.version));
+  }
+  if (!Number.isSafeInteger(data.revision) || data.revision < 0) return false;
+  if (!Array.isArray(data.records) || data.records.length > 1 || !data.records.every(isValidDeltaRecord)) return false;
+  if (data.operation === 'close') {
+    return data.record === null && data.records.length === 0 && typeof data.removedId === 'string' && data.removedId.length > 0;
+  }
+  if (data.operation === 'renew') {
+    return typeof data.previousId === 'string' && data.previousId.length > 0 && isValidDeltaRecord(data.record);
+  }
+  if (data.operation === 'create' || data.operation === 'update') {
+    return data.record === null || isValidDeltaRecord(data.record);
+  }
+  return false;
+}
+
+function readWriteResponse(response, allowedOperations) {
   if (!response?.ok) {
     const code = response?.error?.code || 'WRITE_FAILED';
     const table = response?.error?.table;
@@ -116,13 +166,59 @@ function readWriteResponse(response) {
     throw error;
   }
   const data = response.data;
-  if (!data || data.mode !== 'live' || data.readOnly !== false || !Array.isArray(data.records) || !Array.isArray(data.branches) || !Array.isArray(data.recipients) || typeof data.user?.email !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(data.today)) {
-    const error = new Error('ข้อมูลตอบกลับหลังบันทึกไม่ครบ อาจบันทึกข้อมูลแล้ว ให้ลองส่งคำขอเดิมอีกครั้ง หรือโหลดข้อมูลล่าสุด');
-    error.code = 'MALFORMED_RESPONSE';
-    error.uncertain = true;
-    throw error;
+  if (isFullBootstrapData(data)) return data;
+  if (typeof data?.operation === 'string' && isValidDeltaData(data, allowedOperations)) return data;
+  throw malformedWriteError();
+}
+
+function readFileBase64(file) {
+  if (typeof FileReader === 'function') {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        const comma = result.indexOf(',');
+        if (comma < 0) { reject(new Error('อ่านไฟล์จากเครื่องไม่สำเร็จ กรุณาเลือกไฟล์อีกครั้ง')); return; }
+        resolve(result.slice(comma + 1));
+      };
+      reader.onerror = reader.onabort = () => reject(new Error('อ่านไฟล์จากเครื่องไม่สำเร็จ กรุณาเลือกไฟล์อีกครั้ง'));
+      reader.readAsDataURL(file);
+    });
   }
-  return data;
+  if (typeof file?.arrayBuffer === 'function') {
+    return file.arrayBuffer().then(async buffer => {
+      const bytes = new Uint8Array(buffer);
+      const chunks = [];
+      const chunkSize = 16384;
+      for (let start = 0; start < bytes.length; start += chunkSize) {
+        const end = Math.min(bytes.length, start + chunkSize);
+        let binary = '';
+        for (let index = start; index < end; index += 1) binary += String.fromCharCode(bytes[index]);
+        chunks.push(binary);
+        if (end < bytes.length) await new Promise(resolve => setTimeout(resolve, 0));
+      }
+      return btoa(chunks.join(''));
+    });
+  }
+  return Promise.reject(new Error('อ่านไฟล์จากเครื่องไม่สำเร็จ กรุณาเลือกไฟล์อีกครั้ง'));
+}
+
+export async function decodeBase64(base64) {
+  if (typeof globalThis.fetch === 'function') {
+    try {
+      const response = await globalThis.fetch(`data:application/octet-stream;base64,${base64}`);
+      if (response?.ok) return new Uint8Array(await response.arrayBuffer());
+    } catch (_) {}
+  }
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  const chunkSize = 65536;
+  for (let start = 0; start < binary.length; start += chunkSize) {
+    const end = Math.min(binary.length, start + chunkSize);
+    for (let index = start; index < end; index += 1) bytes[index] = binary.charCodeAt(index);
+    if (end < binary.length) await new Promise(resolve => setTimeout(resolve, 0));
+  }
+  return bytes;
 }
 
 export async function encodeAttachment(attachment) {
@@ -137,17 +233,7 @@ export async function encodeAttachment(attachment) {
     const file = attachment.file;
     const name = isAllowedAttachment(file?.name, file?.type) ? sanitizeAttachmentName(file.name) : '';
     if (!name) throw attachmentError();
-    const base64 = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const result = typeof reader.result === 'string' ? reader.result : '';
-        const comma = result.indexOf(',');
-        if (comma < 0) { reject(new Error('อ่านไฟล์จากเครื่องไม่สำเร็จ กรุณาเลือกไฟล์อีกครั้ง')); return; }
-        resolve(result.slice(comma + 1));
-      };
-      reader.onerror = reader.onabort = () => reject(new Error('อ่านไฟล์จากเครื่องไม่สำเร็จ กรุณาเลือกไฟล์อีกครั้ง'));
-      reader.readAsDataURL(file);
-    });
+    const base64 = await readFileBase64(file);
     return { action: 'replace', name, base64 };
   }
   return undefined;
@@ -158,7 +244,7 @@ export async function saveDocument({ requestId, record, attachment }, options = 
   const serverOptions = change?.action === 'replace' && options.timeoutMs === undefined
     ? { ...options, timeoutMs: defaultTimeoutMs(90000) }
     : options;
-  return readWriteResponse(await callServer('saveDocument', { requestId, record, ...(change ? { attachment: change } : {}) }, serverOptions));
+  return readWriteResponse(await callServer('saveDocument', { requestId, record, ...(change ? { attachment: change } : {}) }, serverOptions), ['create', 'update']);
 }
 
 export async function openDocumentAttachment(id, options = {}) {
@@ -178,9 +264,7 @@ export async function openDocumentAttachment(id, options = {}) {
     throw new Error('เปิดไฟล์แนบไม่สำเร็จ กรุณาตรวจสอบว่าไฟล์ยังอยู่หรือแจ้งผู้ดูแล');
   }
   try {
-    const binary = atob(file.base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+    const bytes = await decodeBase64(file.base64);
     return { name: file.name, blob: new Blob([bytes], { type: file.mimeType }) };
   } catch (_) {
     throw new Error('เปิดไฟล์แนบไม่สำเร็จ กรุณาตรวจสอบว่าไฟล์ยังอยู่หรือแจ้งผู้ดูแล');
@@ -188,7 +272,7 @@ export async function openDocumentAttachment(id, options = {}) {
 }
 
 export async function closeDocument({ requestId, id, revision, closeNote }, options = {}) {
-  return readWriteResponse(await callServer('closeDocument', { requestId, id, revision, ...(closeNote === undefined ? {} : { closeNote }) }, options));
+  return readWriteResponse(await callServer('closeDocument', { requestId, id, revision, ...(closeNote === undefined ? {} : { closeNote }) }, options), ['close']);
 }
 
 export async function renewDocument({ requestId, id, revision, record, attachment }, options = {}) {
@@ -196,7 +280,7 @@ export async function renewDocument({ requestId, id, revision, record, attachmen
   const serverOptions = change?.action === 'replace' && options.timeoutMs === undefined
     ? { ...options, timeoutMs: defaultTimeoutMs(90000) }
     : options;
-  return readWriteResponse(await callServer('renewDocument', { requestId, id, revision, record, ...(change ? { attachment: change } : {}) }, serverOptions));
+  return readWriteResponse(await callServer('renewDocument', { requestId, id, revision, record, ...(change ? { attachment: change } : {}) }, serverOptions), ['renew']);
 }
 
 export async function listArchivedDocuments({ search, offset }, options = {}) {
@@ -238,7 +322,7 @@ export async function getDocumentHistory({ id }, { run = globalThis.google?.scri
 }
 
 export async function saveRecipient(request, options = {}) {
-  return readWriteResponse(await callServer('saveRecipient', request, options));
+  return readWriteResponse(await callServer('saveRecipient', request, options), ['recipient-create', 'recipient-update']);
 }
 
 export async function sendEmailTest({ requestId, recipientId, recipientVersion, acknowledgeUncertainRequestId, statusOnly }, options = {}) {
@@ -289,6 +373,63 @@ export async function loadBootstrap({ mode = IS_LIVE ? 'live' : 'demo', run = gl
     throw new Error(messages[response?.error?.code] || 'อ่านข้อมูล Google Sheets ไม่สำเร็จ กรุณาลองใหม่หรือติดต่อผู้ดูแล');
   }
   const data = response.data;
-  if (data?.mode !== 'live' || !Array.isArray(data.records) || !Array.isArray(data.branches) || !Array.isArray(data.recipients) || typeof data.user?.email !== 'string' || typeof data.isOwner !== 'boolean' || !/^\d{4}-\d{2}-\d{2}$/.test(data.today) || typeof data.readOnly !== 'boolean') throw new Error('ข้อมูลตอบกลับไม่ครบถ้วน กรุณาติดต่อผู้ดูแล');
+  if (data?.mode !== 'live' || !Array.isArray(data.records) || !Array.isArray(data.branches) || !Array.isArray(data.recipients) || typeof data.user?.email !== 'string' || typeof data.isOwner !== 'boolean' || !LIVE_DATE_PATTERN.test(data.today) || typeof data.readOnly !== 'boolean') throw new Error('ข้อมูลตอบกลับไม่ครบถ้วน กรุณาติดต่อผู้ดูแล');
+  return data;
+}
+
+export async function getSystemHealth({ mode, run = globalThis.google?.script?.run, timeoutMs = defaultTimeoutMs(30000) } = {}) {
+  const resolvedMode = mode || ((IS_LIVE || run) ? 'live' : 'demo');
+  if (resolvedMode === 'demo') {
+    const today = '2027-05-06';
+    return {
+      mode: 'demo', serverTime: Date.now(), today,
+      notificationHealth: { available: true, today, runState: 'finished', triggerConfigured: false, sentToday: 0, needsReview: 0, needsFix: 0, pending: 0 },
+      storageHealth: {
+        available: true, limit: 10000, warnPercent: 75, alertPercent: 90, maxPercent: 0, maxTable: 'Documents',
+        tables: { Documents: { used: 0, limit: 10000, percent: 0 }, AuditLog: { used: 0, limit: 10000, percent: 0 }, NotificationJobs: { used: 0, limit: 10000, percent: 0 } },
+        autoArchive: { enabled: true, retentionDays: 365, pressurePercent: 75, pressureRetentionDays: 90, lastCheckedDay: '', lastRunAt: '', lastArchivedTotal: 0, lastPrunedParts: 0, lastArchiveName: '', lastStatus: 'idle', lastErrorCode: '', remaining: 0 },
+      },
+    };
+  }
+  if (resolvedMode !== 'live' || !run) throw new Error('ต้องเปิดผ่าน URL ของ Apps Script Web App เพื่ออ่านสถานะระบบ');
+  let response;
+  try {
+    response = await new Promise((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => finish(reject, new Error('การเชื่อมต่อใช้เวลานาน กรุณาลองโหลดสถานะระบบอีกครั้ง')), timeoutMs);
+      const finish = (handler, value) => { if (settled) return; settled = true; clearTimeout(timer); handler(value); };
+      try {
+        run.withSuccessHandler(value => finish(resolve, value))
+          .withFailureHandler(() => finish(reject, new Error('ติดต่อ Apps Script เพื่ออ่านสถานะระบบไม่สำเร็จ กรุณาลองอีกครั้ง')))
+          .getSystemHealth();
+      } catch (_) {
+        clearTimeout(timer);
+        finish(reject, new Error('เริ่มการเชื่อมต่อ Apps Script ไม่สำเร็จ'));
+      }
+    });
+  } catch (cause) {
+    throw cause instanceof Error ? cause : new Error('อ่านสถานะระบบไม่สำเร็จ');
+  }
+  if (!response?.ok) {
+    const code = response?.error?.code;
+    const messages = {
+      ACCESS_DENIED: 'บัญชีนี้ไม่มีสิทธิ์เข้าถึงสถานะระบบ กรุณาใช้บัญชี Google ที่ผู้ดูแลอนุญาต',
+      CONFIG_REQUIRED: 'ผู้ดูแลต้องตั้งค่าการเชื่อมต่อก่อนใช้งาน',
+      DEPLOYMENT_INVALID: 'การตั้งค่า Web App ไม่ถูกต้อง กรุณาติดต่อผู้ดูแล',
+      SCHEMA_INVALID: 'โครงสร้างตารางไม่ตรงกับระบบ กรุณาติดต่อผู้ดูแล',
+      TIMEZONE_INVALID: 'เขตเวลาฐานข้อมูลไม่ถูกต้อง กรุณาติดต่อผู้ดูแล',
+      DATA_INVALID: 'พบข้อมูลที่ไม่ถูกต้องในตาราง กรุณาติดต่อผู้ดูแล',
+    };
+    const error = new Error(messages[code] || 'อ่านสถานะระบบไม่สำเร็จ กรุณาลองใหม่หรือติดต่อผู้ดูแล');
+    error.code = code || 'READ_FAILED';
+    throw error;
+  }
+  const data = response.data;
+  if (!data || data.mode !== 'live' || !LIVE_DATE_PATTERN.test(data.today) || typeof data.serverTime !== 'number' || !Number.isFinite(data.serverTime) ||
+      !data.notificationHealth || typeof data.notificationHealth !== 'object' || Array.isArray(data.notificationHealth) ||
+      !data.storageHealth || typeof data.storageHealth !== 'object' || Array.isArray(data.storageHealth) ||
+      typeof data.notificationHealth.available !== 'boolean' || typeof data.storageHealth.available !== 'boolean') {
+    throw new Error('ข้อมูลสถานะระบบตอบกลับไม่ครบถ้วน กรุณาลองใหม่');
+  }
   return data;
 }
