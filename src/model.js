@@ -164,11 +164,17 @@ export function toggleReminderDay(days, day) {
 
 const DRAFT_FIELDS = ['companyName', 'documentNumber', 'documentType', 'location', 'budget', 'name', 'detail', 'branch', 'startDate', 'endDate', 'notify', 'reminderDays', 'recipientIds'];
 
+function normalizedDraftArray(field, value) {
+  if (!Array.isArray(value)) return [];
+  const unique = Array.from(new Set(value));
+  return field === 'reminderDays' ? unique.sort((a, b) => a - b) : unique.sort();
+}
+
 export function snapshotRecordDraft(draft) {
   const snapshot = {};
   for (const field of DRAFT_FIELDS) {
     const value = draft?.[field];
-    if (field === 'reminderDays' || field === 'recipientIds') snapshot[field] = Array.isArray(value) ? [...value] : [];
+    if (field === 'reminderDays' || field === 'recipientIds') snapshot[field] = normalizedDraftArray(field, value);
     else if (field === 'budget') snapshot[field] = value === undefined || value === null ? '' : String(value);
     else if (field === 'notify') snapshot[field] = Boolean(value);
     else snapshot[field] = value === undefined || value === null ? '' : value;
@@ -185,9 +191,12 @@ export function isRecordDraftDirty(draft, initialSnapshot, extraDay = '', attach
     const left = current[field];
     const right = initialSnapshot[field];
     if (Array.isArray(left) || Array.isArray(right)) {
-      if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return true;
-      for (let index = 0; index < left.length; index += 1) {
-        if (left[index] !== right[index]) return true;
+      if (!Array.isArray(left) || !Array.isArray(right)) return true;
+      const leftNormalized = normalizedDraftArray(field, left);
+      const rightNormalized = normalizedDraftArray(field, right);
+      if (leftNormalized.length !== rightNormalized.length) return true;
+      for (let index = 0; index < leftNormalized.length; index += 1) {
+        if (leftNormalized[index] !== rightNormalized[index]) return true;
       }
     } else if (left !== right) return true;
   }
@@ -449,7 +458,7 @@ export function validateRecord(record, allowedBranches = BRANCHES) {
     if (Number(value.slice(0, 4)) >= 2400) return 'กรุณาระบุปี ค.ศ. (เช่น 2026 ไม่ใช่ พ.ศ. 2569)';
   }
   if (undated) {
-    if (record.endDate || record.notify || (Array.isArray(record.reminderDays) && record.reminderDays.length) || (Array.isArray(record.recipientIds) && record.recipientIds.length)) {
+    if (record.endDate || record.notify) {
       return 'รายการที่ไม่มีวันหมดอายุต้องไม่ระบุวันสิ้นสุดหรือการแจ้งเตือน';
     }
     return '';

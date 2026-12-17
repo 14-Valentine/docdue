@@ -29,6 +29,7 @@ function RecipientForm({ recipient, saving, busy = false, onSavingChange, onUnce
   const [email, setEmail] = useState('');
   const [clearEmail, setClearEmail] = useState(false);
   const [error, setError] = useState('');
+  const [errorCode, setErrorCode] = useState('');
   const [uncertain, setUncertain] = useState(false);
   const requestRef = useRef(null);
   const submitPending = useRef(false);
@@ -63,12 +64,14 @@ function RecipientForm({ recipient, saving, busy = false, onSavingChange, onUnce
     submitPending.current = true;
     onSavingChange(true);
     setError('');
+    setErrorCode('');
     try {
       const data = await saveRecipient(requestRef.current);
       setUncertain(false);
       onSaved(data);
     } catch (cause) {
       setError(cause.message);
+      setErrorCode(cause.code || '');
       setUncertain(Boolean(cause.uncertain));
       if (!cause.uncertain) requestRef.current = null;
     } finally {
@@ -76,14 +79,15 @@ function RecipientForm({ recipient, saving, busy = false, onSavingChange, onUnce
       onSavingChange(false);
     }
   }
+  const reloadable = ['CONFLICT', 'RECIPIENT_CHANGED'].includes(errorCode);
 
   return <form className="recipient-editor" onSubmit={submit}>
     <div className="recipient-editor-heading"><div><strong>{recipient ? 'แก้ไขผู้รับ' : 'เพิ่มผู้รับ'}</strong><p>กำหนดอีเมลสำหรับรับการแจ้งเตือนของรายการเอกสาร</p></div><button type="button" className="icon-button" aria-label="ยกเลิกการแก้ไข" disabled={locked} onClick={cancelEdit}><RecipientIcon icon={X} /></button></div>
-    <label className="field">ชื่อผู้รับ<input data-autofocus autoFocus autoComplete="off" maxLength={80} required value={name} disabled={locked || uncertain} onChange={event => { setName(event.target.value); setError(''); }} /></label>
-    <label className="field">อีเมลผู้รับ{recipient?.emailConfigured && <small>เว้นว่างเพื่อเก็บค่าปัจจุบัน</small>}<input type="email" autoComplete="email" spellCheck="false" maxLength={254} required={active && (!recipient || !recipient.emailConfigured)} placeholder="name@example.com" value={email} disabled={locked || uncertain || clearEmail} onChange={event => { setEmail(event.target.value.trim()); setError(''); }} /></label>
+    <label className="field">ชื่อผู้รับ<input data-autofocus autoFocus autoComplete="off" maxLength={80} required value={name} disabled={locked || uncertain} onChange={event => { setName(event.target.value); setError(''); setErrorCode(''); }} /></label>
+    <label className="field">อีเมลผู้รับ{recipient?.emailConfigured && <small>เว้นว่างเพื่อเก็บค่าปัจจุบัน</small>}<input type="email" autoComplete="email" spellCheck="false" maxLength={254} required={active && (!recipient || !recipient.emailConfigured)} placeholder="name@example.com" value={email} disabled={locked || uncertain || clearEmail} onChange={event => { setEmail(event.target.value.trim()); setError(''); setErrorCode(''); }} /></label>
     <label className="recipient-active"><input type="checkbox" checked={active} disabled={locked || uncertain} onChange={event => { setActive(event.target.checked); if (event.target.checked) setClearEmail(false); }} />เปิดใช้งานผู้รับ</label>
     {recipient?.emailConfigured && <label className="recipient-active"><input type="checkbox" checked={clearEmail} disabled={active || locked || uncertain} onChange={event => setClearEmail(event.target.checked)} />ลบอีเมลที่บันทึกไว้ <small>ปิดใช้งานผู้รับก่อนจึงลบได้</small></label>}
-    {error && <div role="alert" className="form-error"><RecipientIcon icon={TriangleAlert} />{error}</div>}
+    {error && <div role="alert" className="form-error"><RecipientIcon icon={TriangleAlert} />{error}{reloadable && <button type="button" className="text-button" disabled={locked || uncertain} onClick={() => { setError(''); setErrorCode(''); requestRef.current = null; onReload?.(); }}>โหลดข้อมูลล่าสุด</button>}</div>}
     <div className="footer-actions"><button type="button" className="button secondary" disabled={locked} onClick={cancelEdit}>{uncertain ? 'ยกเลิกและโหลดล่าสุด' : 'ยกเลิก'}</button><button type="submit" className="button primary" disabled={locked} aria-busy={saving || undefined}>{saving ? 'กำลังบันทึก…' : uncertain ? 'ลองคำขอเดิมอีกครั้ง' : 'บันทึกผู้รับ'}</button></div>
   </form>;
 }
@@ -183,7 +187,7 @@ export default function RecipientsDialog({ open = false, recipients = [], isOwne
       })}
 
       <div className="recipient-list-heading"><div><h3>รายชื่อผู้รับ</h3></div><button type="button" className="button secondary small" disabled={editing !== undefined || busy} onClick={() => { setTestNotice(null); setEditing(null); }}><RecipientIcon icon={Plus} size={16} />เพิ่มผู้รับ</button></div>
-      {editing !== undefined && <RecipientForm key={editing?.id || 'new'} recipient={editing || null} saving={saving} busy={busy} onSavingChange={setSaving} onUncertainChange={setEditorUncertain} onCancel={() => { setEditorUncertain(false); setEditing(undefined); }} onReload={onReload} onSaved={data => { setEditorUncertain(false); onSaved(data); setEditing(undefined); }} />}
+      {editing !== undefined && <RecipientForm key={editing?.id || 'new'} recipient={editing || null} saving={saving} busy={busy} onSavingChange={setSaving} onUncertainChange={setEditorUncertain} onCancel={() => { setEditorUncertain(false); setEditing(undefined); }} onReload={onReload ? () => { setEditorUncertain(false); setTestNotice(null); setEditing(undefined); onReload(); } : undefined} onSaved={data => { setEditorUncertain(false); onSaved(data); setEditing(undefined); }} />}
       <div className="recipient-settings-list">{recipients.length ? recipients.map(recipient => <article className={`recipient-settings-card ${recipient.active ? '' : 'inactive'}`} key={recipient.id}>
         <span className="avatar" aria-hidden="true"><RecipientIcon icon={UserRound} size={16} /></span>
         <div className="recipient-settings-info"><strong>{recipient.name}</strong><span className={`recipient-state ${!recipient.active ? 'inactive' : recipient.emailConfigured ? 'ready' : 'missing'}`}>{!recipient.active ? 'ปิดใช้งาน' : recipient.emailConfigured ? 'พร้อมรับอีเมล' : 'ยังไม่ได้ตั้งอีเมล'}</span>

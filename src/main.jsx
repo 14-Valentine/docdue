@@ -171,7 +171,12 @@ function RecordForm({ record, defaultBranch, documentTypes, renewing = false, on
   const endDateInputRef = useRef(null);
   const savedDatedRef = useRef(null);
   const backdropDown = useRef(false);
-  const [draft, setDraft] = useState(record ? { ...record, companyName: record.companyName || '', documentNumber: record.documentNumber || '', documentType: record.documentType || '', location: record.location || '', budget: record.budget === undefined || record.budget === null ? '' : String(record.budget), expiryMode: record.expiryMode === 'undated' ? 'undated' : 'dated', startDate: renewing ? '' : record.startDate, endDate: renewing ? '' : record.endDate, reminderDays: [...(record.reminderDays || [])], recipientIds: [...(record.recipientIds || [])] } : { companyName: '', documentNumber: '', documentType: '', location: '', budget: '', name: '', detail: '', branch: defaultBranch || BRANCHES[0], expiryMode: 'dated', startDate: '', endDate: '', notify: IS_LIVE ? false : true, reminderDays: [30, 7], recipientIds: IS_LIVE ? [] : ['a'] });
+  const [draft, setDraft] = useState(() => {
+    if (!record) return { companyName: '', documentNumber: '', documentType: '', location: '', budget: '', name: '', detail: '', branch: defaultBranch || BRANCHES[0], expiryMode: 'dated', startDate: '', endDate: '', notify: IS_LIVE ? false : true, reminderDays: [30, 7], recipientIds: IS_LIVE ? [] : ['a'] };
+    const undated = record.expiryMode === 'undated';
+    const clearStrayAlerts = undated && !record.notify;
+    return { ...record, companyName: record.companyName || '', documentNumber: record.documentNumber || '', documentType: record.documentType || '', location: record.location || '', budget: record.budget === undefined || record.budget === null ? '' : String(record.budget), expiryMode: undated ? 'undated' : 'dated', startDate: renewing ? '' : record.startDate, endDate: renewing ? '' : record.endDate, reminderDays: clearStrayAlerts ? [] : [...(record.reminderDays || [])], recipientIds: clearStrayAlerts ? [] : [...(record.recipientIds || [])] };
+  });
   const initialDraftSnapshot = useRef(null);
   if (initialDraftSnapshot.current === null) initialDraftSnapshot.current = snapshotRecordDraft(draft);
   const [extraDay, setExtraDay] = useState('');
@@ -641,23 +646,26 @@ function ExpiryTimeline({ buckets, months, onChangeMonths, onSelectMonth }) {
 
 function NotificationHealthCard({ today, notificationHour, health, isOwner }) {
   const scheduleWindow = notificationHour === 10 ? '10:00–11:00' : '08:00–09:00';
+  const staleDay = IS_LIVE && Boolean(health) && health.available === true && health.today !== today;
   const attentionCount = (health?.needsReview || 0) + (health?.needsFix || 0);
   const runFailed = health?.runState === 'failed' || health?.runState === 'partial_failure';
   const statusInfo = !IS_LIVE
     ? { tone: 'slate', label: 'โหมดทดลอง' }
     : !health || !health.available
       ? { tone: 'red', label: 'อ่านคิวไม่ได้' }
-      : attentionCount > 0
-        ? { tone: 'red', label: `ต้องตรวจสอบ ${attentionCount} งาน` }
-        : runFailed
-          ? { tone: 'red', label: 'รอบวันนี้ขัดข้อง' }
-          : !health.triggerConfigured
-            ? { tone: 'amber', label: 'ยังไม่เปิด Trigger' }
-            : health.runState === 'finished'
-              ? { tone: 'green', label: 'ตรวจรอบวันนี้แล้ว' }
-              : health.runState === 'in_progress'
-                ? { tone: 'blue', label: 'กำลังส่งรอบวันนี้' }
-                : { tone: 'slate', label: 'รอถึงรอบเช้า' };
+      : staleDay
+        ? { tone: 'slate', label: 'กำลังอัปเดตสถานะวันนี้' }
+        : attentionCount > 0
+          ? { tone: 'red', label: `ต้องตรวจสอบ ${attentionCount} งาน` }
+          : runFailed
+            ? { tone: 'red', label: 'รอบวันนี้ขัดข้อง' }
+            : !health.triggerConfigured
+              ? { tone: 'amber', label: 'ยังไม่เปิด Trigger' }
+              : health.runState === 'finished'
+                ? { tone: 'green', label: 'ตรวจรอบวันนี้แล้ว' }
+                : health.runState === 'in_progress'
+                  ? { tone: 'blue', label: 'กำลังส่งรอบวันนี้' }
+                  : { tone: 'slate', label: 'รอถึงรอบเช้า' };
   const toneClass = statusInfo.tone === 'red' ? 'health-alert' : statusInfo.tone === 'amber' ? 'health-warn' : '';
   return <section className={`schedule-strip ${toneClass}`} aria-labelledby="notification-health-title">
     <div className="schedule-head">
@@ -668,7 +676,7 @@ function NotificationHealthCard({ today, notificationHour, health, isOwner }) {
       </div>
       <span className={`health-badge ${statusInfo.tone}`}>{statusInfo.label}</span>
     </div>
-    {IS_LIVE && health && health.available ? <>
+    {IS_LIVE && health && health.available && !staleDay ? <>
       <div className="health-metrics">
         <span className="health-chip">ส่งแล้ววันนี้ <strong>{health.sentToday || 0}</strong> ฉบับ</span>
         {(health.pending || 0) > 0 && <span className="health-chip">รอส่ง <strong>{health.pending}</strong> ฉบับ</span>}
@@ -681,7 +689,7 @@ function NotificationHealthCard({ today, notificationHour, health, isOwner }) {
       {attentionCount === 0 && !runFailed && !health.triggerConfigured && <p className="health-guidance warn" role="status">
         {isOwner ? 'ยังไม่ได้ติดตั้ง Trigger รายวัน — รัน setupDocDueTrigger() ใน Apps Script Editor' : 'ยังไม่ได้เปิด Trigger แจ้งเตือนรายวัน กรุณาแจ้งเจ้าของชีตตั้งค่า'}
       </p>}
-    </> : !IS_LIVE ? <p className="health-demo-note">ยังไม่เปิดแจ้งเตือนจริง · สถานะจาก NotificationJobs จะแสดงอัตโนมัติเมื่อเชื่อมต่อ Google Sheets</p> : <p className="health-guidance" role="alert">
+    </> : !IS_LIVE ? <p className="health-demo-note">ยังไม่เปิดแจ้งเตือนจริง · สถานะจาก NotificationJobs จะแสดงอัตโนมัติเมื่อเชื่อมต่อ Google Sheets</p> : staleDay ? <p className="health-guidance" role="status">กำลังอัปเดตสถานะการแจ้งเตือนของวันนี้…</p> : <p className="health-guidance" role="alert">
       {isOwner ? 'ไม่สามารถอ่านสถานะคิว NotificationJobs ได้ กรุณาตรวจโครงสร้างตารางและการเชื่อมต่อใน Google Sheets' : 'ไม่สามารถอ่านสถานะคิวแจ้งเตือนได้ กรุณาแจ้งเจ้าของชีตตรวจสอบ'}
     </p>}
   </section>;
@@ -694,6 +702,14 @@ const STORAGE_TABLE_LABELS = {
   NotificationAttempts: 'ประวัติส่งเมล',
   DocumentPayloadParts: 'PayloadParts',
 };
+
+function bangkokDayOf(value) {
+  if (typeof value !== 'string' || !value) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(date);
+}
 
 function StorageHealthCard({ storage, isOwner }) {
   const safeNum = (value, fallback = 0) => (typeof value === 'number' && Number.isFinite(value) ? value : fallback);
@@ -724,20 +740,19 @@ function StorageHealthCard({ storage, isOwner }) {
     { key: 'NotificationAttempts', label: 'ประวัติส่งเมล', always: false },
     { key: 'DocumentPayloadParts', label: 'PayloadParts', always: false },
   ].filter(item => item.always || safeNum(tables[item.key]?.used, 0) > 0);
-  const archiveDay = typeof archive?.lastCheckedDay === 'string' && archive.lastCheckedDay
-    ? archive.lastCheckedDay
-    : (typeof archive?.lastRunAt === 'string' && archive.lastRunAt.length >= 10 ? archive.lastRunAt.slice(0, 10) : '');
+  const checkedDay = bangkokDayOf(archive?.lastCheckedDay);
+  const runDay = bangkokDayOf(archive?.lastRunDay) || bangkokDayOf(archive?.lastRunAt);
   const archivedTotal = safeNum(archive?.lastArchivedTotal, 0);
   const prunedParts = safeNum(archive?.lastPrunedParts, 0);
   const remaining = safeNum(archive?.remaining, 0);
   const archiveNote = archive?.lastStatus === 'archived' && archivedTotal > 0
-    ? `ย้ายล่าสุด ${THAI_NUMBER_FORMAT.format(archivedTotal)} แถว${archive.lastArchiveName ? ` → ${archive.lastArchiveName}` : ''}${archiveDay ? ` (${formatDate(archiveDay)})` : ''}${remaining > 0 ? ` · เหลือรออีก ${THAI_NUMBER_FORMAT.format(remaining)} แถว` : ''}`
+    ? `ย้ายล่าสุด ${THAI_NUMBER_FORMAT.format(archivedTotal)} แถว${archive.lastArchiveName ? ` → ${archive.lastArchiveName}` : ''}${runDay ? ` (${formatDate(runDay)})` : ''}${remaining > 0 ? ` · เหลือรออีก ${THAI_NUMBER_FORMAT.format(remaining)} แถว` : ''}`
     : archive?.lastStatus === 'archived' && prunedParts > 0
-      ? `เก็บกวาดข้อมูลส่วนเสริม ${THAI_NUMBER_FORMAT.format(prunedParts)} แถว${archiveDay ? ` (${formatDate(archiveDay)})` : ''}`
+      ? `เก็บกวาดข้อมูลส่วนเสริม ${THAI_NUMBER_FORMAT.format(prunedParts)} แถว${runDay ? ` (${formatDate(runDay)})` : ''}`
       : archive?.lastStatus === 'deferred'
         ? 'รอบล่าสุดเลื่อนชั่วคราวเพราะชีตกำลังถูกใช้งาน จะตรวจซ้ำอัตโนมัติรอบถัดไป'
-        : archiveDay
-          ? `ตรวจ Auto-Archive ล่าสุด ${formatDate(archiveDay)} · ยังไม่มีแถวเก่าเกินกำหนด`
+        : checkedDay
+          ? `ตรวจ Auto-Archive ล่าสุด ${formatDate(checkedDay)} · ยังไม่มีแถวเก่าเกินกำหนด`
           : 'รอตรวจ Auto-Archive อัตโนมัติหลังรอบแจ้งเตือนเช้าวันนี้';
   return <section className={`schedule-strip ${toneClass}`} aria-labelledby="storage-health-title">
     <div className="schedule-head">
@@ -870,6 +885,7 @@ function App() {
   const bootstrapEpoch = useRef(0);
   const recordsRef = useRef([]);
   const healthEpoch = useRef(0);
+  const healthDayRefresh = useRef('');
   const mountedRef = useRef(true);
   const [page, setPage] = useState('dashboard');
   const [showArchived, setShowArchived] = useState(false);
@@ -979,6 +995,10 @@ function App() {
       const bangkokTime = initialTime + (Date.now() - receivedAt) + bangkokOffset;
       const day = new Date(bangkokTime).toISOString().slice(0, 10);
       setDisplayDay(day);
+      if (day > serverDay && healthDayRefresh.current !== day) {
+        healthDayRefresh.current = day;
+        refreshSystemHealth().then(ok => { if (!ok && healthDayRefresh.current === day) healthDayRefresh.current = ''; });
+      }
       timer = setTimeout(refreshDay, dayMs - (bangkokTime % dayMs));
     }
     refreshDay();
@@ -1044,11 +1064,11 @@ function App() {
   const addRecord = useCallback(() => setForm({ record: null, branch }), [branch]);
   function openRenewal(record) { setForm({ record, renewing: true }); }
   async function refreshSystemHealth() {
-    if (!IS_LIVE) return;
+    if (!IS_LIVE) return false;
     const epoch = ++healthEpoch.current;
     try {
       const health = await getSystemHealth();
-      if (!mountedRef.current || epoch !== healthEpoch.current) return;
+      if (!mountedRef.current || epoch !== healthEpoch.current) return false;
       setBootstrap(current => current ? {
         ...current,
         today: health.today || current.today,
@@ -1056,7 +1076,10 @@ function App() {
         notificationHealth: health.notificationHealth ?? current.notificationHealth,
         storageHealth: health.storageHealth ?? current.storageHealth,
       } : current);
-    } catch (_) {}
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
   function applyDocumentDelta(data, fallbackId = '') {
     const nextRecords = mergeDocumentRecords(recordsRef.current, data, fallbackId);

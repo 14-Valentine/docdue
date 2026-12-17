@@ -282,13 +282,9 @@ function docDueReportFormulas_(lifecycle, webAppUrl) {
   ];
   if (archived) formulas.push(values('documentNumber'), values('companyName'));
   formulas.push(values('name'), values('location'), values('startDate'), values('endDate'), values('budget'));
-  if (archived) {
-    formulas.push(report('MAP(' + filter(column('id')) + ',' + filter(column('attachment')) +
-      ',LAMBDA(id,file,IF(file="","",HYPERLINK(' + fileLink + '))))'), values('closeNote'));
-  } else {
-    formulas.push(report('MAP(' + filter(column('id')) + ',' + filter('ARRAYFORMULA(' + fileName + ')') +
-      ',LAMBDA(id,name,IF(name="","",HYPERLINK(' + fileLink + ',name))))'));
-  }
+  formulas.push(report('MAP(' + filter(column('id')) + ',' + filter('ARRAYFORMULA(' + fileName + ')') +
+    ',LAMBDA(id,name,IF(name="","",HYPERLINK(' + fileLink + ',name))))'));
+  if (archived) formulas.push(values('closeNote'));
   return formulas;
 }
 

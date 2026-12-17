@@ -186,11 +186,23 @@ function saveAttachmentFile_(settings, folderId, request) {
     var ledger = attachmentLedgerSheet_(settings);
     var sheet = ledger.sheet;
     var lastRow = ledger.lastRow;
-    var match = lastRow > 1 ? sheet.getRange(2, 1, lastRow - 1, 1).createTextFinder(request.requestId).matchEntireCell(true).findNext() : null;
+    var match = null;
+    if (lastRow > 1) {
+      var finder = sheet.getRange(2, 1, lastRow - 1, 1).createTextFinder(request.requestId).matchEntireCell(true).matchCase(true);
+      var seen = new Set();
+      var candidate;
+      while ((candidate = finder.findNext())) {
+        var candidateRow = candidate.getRow();
+        if (seen.has(candidateRow)) break;
+        seen.add(candidateRow);
+        var candidateId = sheet.getRange(candidateRow, 1, 1, 1).getValues()[0] || [];
+        if (candidateId[0] === request.requestId) { match = candidate; break; }
+      }
+    }
     var fileId;
     if (match) {
       var entry = sheet.getRange(match.getRow(), 1, 1, 5).getValues()[0];
-      if (entry[1] !== request.actor || entry[2] !== request.fingerprint) rejectAttachment_('REQUEST_REUSED');
+      if (String(entry[0]) !== request.requestId || entry[1] !== request.actor || entry[2] !== request.fingerprint) rejectAttachment_('REQUEST_REUSED');
       if (!validDriveId_(String(entry[3] || ''))) rejectAttachment_('REQUEST_REUSED');
       fileId = entry[3];
     } else {
@@ -227,11 +239,23 @@ function rollbackAttachment_(settings, folderId, request) {
   try {
     var ledger = attachmentLedgerSheet_(settings);
     var sheet = ledger.sheet;
-    var match = ledger.lastRow > 1 ? sheet.getRange(2, 1, ledger.lastRow - 1, 1).createTextFinder(request.requestId).matchEntireCell(true).findNext() : null;
+    var match = null;
+    if (ledger.lastRow > 1) {
+      var finder = sheet.getRange(2, 1, ledger.lastRow - 1, 1).createTextFinder(request.requestId).matchEntireCell(true).matchCase(true);
+      var seen = new Set();
+      var candidate;
+      while ((candidate = finder.findNext())) {
+        var candidateRow = candidate.getRow();
+        if (seen.has(candidateRow)) break;
+        seen.add(candidateRow);
+        var candidateId = sheet.getRange(candidateRow, 1, 1, 1).getValues()[0] || [];
+        if (candidateId[0] === request.requestId) { match = candidate; break; }
+      }
+    }
     if (!match) return { removed: false };
     var rowNumber = match.getRow();
     var entry = sheet.getRange(rowNumber, 1, 1, ATTACHMENT_LEDGER_HEADER_.length).getValues()[0];
-    if (String(entry[1]) !== request.actor || String(entry[2]) !== request.fingerprint) rejectAttachment_('REQUEST_REUSED');
+    if (String(entry[0]) !== request.requestId || String(entry[1]) !== request.actor || String(entry[2]) !== request.fingerprint) rejectAttachment_('REQUEST_REUSED');
     var fileId = String(entry[3] || '');
     // A tombstoned row keeps its request ID and fingerprint, so repeated rollback is idempotent.
     if (!validDriveId_(fileId)) return { removed: false };

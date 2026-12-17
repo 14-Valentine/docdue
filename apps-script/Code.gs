@@ -117,6 +117,14 @@ function authorize_() {
   return { email: email, owner: ownerEmail, properties: properties, book: book };
 }
 
+function inlineJson_(value) {
+  return JSON.stringify(value).replace(/[<\u2028\u2029]/g, function (character) {
+    if (character === '<') return '\\u003c';
+    if (character === '\u2028') return '\\u2028';
+    return '\\u2029';
+  });
+}
+
 function doGet(e) {
   // The privacy notice is static and contains no user or spreadsheet data.
   // It can be exposed publicly while every application operation stays authorized.
@@ -130,7 +138,7 @@ function doGet(e) {
       var id = validDocumentId_(e.parameter.attachment);
       var appUrl = '';
       try { appUrl = ScriptApp.getService().getUrl() || ''; } catch (_) {}
-      var route = '<script>globalThis.DOCDUE_ATTACHMENT_ID=' + JSON.stringify(id).replace(/</g, '\\u003c') + ';globalThis.DOCDUE_APP_URL=' + JSON.stringify(appUrl).replace(/</g, '\\u003c') + ';</script>';
+      var route = '<script>globalThis.DOCDUE_ATTACHMENT_ID=' + inlineJson_(id) + ';globalThis.DOCDUE_APP_URL=' + inlineJson_(appUrl) + ';</script>';
       page.setContent(page.getContent().replace('</head>', function () { return route + '</head>'; }));
     }
     return page.setTitle('DocDue — ติดตามเอกสาร').addMetaTag('viewport', 'width=device-width, initial-scale=1');
@@ -182,11 +190,12 @@ function publicDocumentRecord_(row, branchById, knownRecipientIds) {
   if (row.lifecycle !== 'active') return null;
   var branch = branchById.get(row.branchId);
   if (!branch) fail_('DATA_INVALID', 'พบรายการอ้างอิงสาขาที่ไม่มีอยู่');
-  var reminderDays = array_(row.reminderDays);
-  var recipientIds = array_(row.recipientIds);
   var notify = boolean_(row.notify);
   var dates = documentDates_(row);
-  if ((dates.endDate && dates.endDate < dates.startDate) || (dates.expiryMode === 'undated' && notify) || reminderDays.some(function (value) { return !Number.isSafeInteger(value) || value < 0; }) || recipientIds.some(function (id) { return typeof id !== 'string' || !knownRecipientIds.has(id); }) || (notify && (!reminderDays.length || !recipientIds.length))) {
+  var undated = dates.expiryMode === 'undated';
+  var reminderDays = undated && !notify ? [] : array_(row.reminderDays);
+  var recipientIds = undated && !notify ? [] : array_(row.recipientIds);
+  if ((dates.endDate && dates.endDate < dates.startDate) || (undated && notify) || reminderDays.some(function (value) { return !Number.isSafeInteger(value) || value < 0; }) || recipientIds.some(function (id) { return typeof id !== 'string' || !knownRecipientIds.has(id); }) || (notify && (!reminderDays.length || !recipientIds.length))) {
     fail_('DATA_INVALID', 'พบวันหรือการตั้งค่าแจ้งเตือนที่ไม่ถูกต้องในฐานข้อมูล');
   }
   if (!Number.isSafeInteger(row.revision) || row.revision < 1) fail_('DATA_INVALID', 'พบ revision ที่ไม่ถูกต้อง');
@@ -235,6 +244,28 @@ function bootstrap_(auth, book, options) {
   }
 }
 
+function notificationTriggerConfigured_(properties, auth) {
+  var uid = String(properties.getProperty(DOCDUE_TRIGGER_PROPERTY_) || '').trim();
+  if (!uid) return false;
+  if (auth && auth.email && auth.owner && auth.email === auth.owner) {
+    try {
+      var triggers = ScriptApp.getProjectTriggers() || [];
+      var found = triggers.some(function (trigger) {
+        return trigger.getUniqueId() === uid &&
+          trigger.getHandlerFunction() === DOCDUE_TRIGGER_HANDLER_ &&
+          trigger.getEventType() === ScriptApp.EventType.CLOCK;
+      });
+      if (!found) {
+        try { properties.deleteProperty(DOCDUE_TRIGGER_PROPERTY_); } catch (_) {}
+      }
+      return found;
+    } catch (_) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function notificationHealth_(auth, book, today) {
   var started = auth.properties.getProperty(DOCDUE_NOTIFICATION_STARTED_);
   var finished = auth.properties.getProperty(DOCDUE_NOTIFICATION_FINISHED_);
@@ -248,7 +279,7 @@ function notificationHealth_(auth, book, today) {
     available: true,
     today: today,
     runState: runState,
-    triggerConfigured: Boolean(auth.properties.getProperty(DOCDUE_TRIGGER_PROPERTY_)),
+    triggerConfigured: notificationTriggerConfigured_(auth.properties, auth),
     sentToday: 0,
     needsReview: 0,
     needsFix: 0,
@@ -293,12 +324,18 @@ function archiveSummaryFromProperties_(properties) {
     try { parsed = JSON.parse(raw) || {}; } catch (_) { parsed = {}; }
   }
   var status = ['idle', 'archived', 'deferred', 'error'].indexOf(parsed.status) !== -1 ? parsed.status : 'idle';
+  var runDay = typeof parsed.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.day) ? parsed.day : '';
+  if (!runDay && typeof parsed.at === 'string' && parsed.at) {
+    var runDate = new Date(parsed.at);
+    if (!Number.isNaN(runDate.getTime())) runDay = Utilities.formatDate(runDate, DOCDUE_TIMEZONE_, 'yyyy-MM-dd');
+  }
   return {
     enabled: true,
     retentionDays: DOCDUE_ARCHIVE_RETENTION_DAYS_,
     pressurePercent: DOCDUE_ARCHIVE_WARN_PERCENT_,
     pressureRetentionDays: DOCDUE_ARCHIVE_PRESSURE_RETENTION_DAYS_,
     lastCheckedDay: /^\d{4}-\d{2}-\d{2}$/.test(checkedDay) ? checkedDay : '',
+    lastRunDay: runDay,
     lastRunAt: typeof parsed.at === 'string' ? parsed.at : '',
     lastArchivedTotal: Number.isSafeInteger(parsed.archivedTotal) && parsed.archivedTotal >= 0 ? parsed.archivedTotal : 0,
     lastPrunedParts: Number.isSafeInteger(parsed.prunedParts) && parsed.prunedParts >= 0 ? parsed.prunedParts : 0,
@@ -892,8 +929,9 @@ function renewDocumentLocked_(auth, book, prepared, uploadedAttachment, commit) 
   }
   var stamp = new Date().toISOString();
   var old = rowImage_(original);
-  var renewed = Object.assign({}, old, { lifecycle: 'renewed', revision: old.revision + 1, updatedAt: stamp, updatedBy: auth.email });
-  var next = Object.assign({}, old, { id: Utilities.getUuid(), previousId: id, companyName: input.companyName, documentNumber: input.documentNumber, name: input.name, detail: input.detail === undefined ? old.detail : input.detail, branchId: branch.id, startDate: input.startDate, endDate: input.endDate, expiryMode: '', attachment: '', notify: input.notify, reminderDays: JSON.stringify(input.reminderDays), recipientIds: JSON.stringify(input.recipientIds), lifecycle: 'active', revision: 1, scheduleRevision: 1, createdAt: stamp, createdBy: auth.email, updatedAt: stamp, updatedBy: auth.email });
+  var seriesId = original.seriesId || original.id;
+  var renewed = Object.assign({}, old, { seriesId: seriesId, lifecycle: 'renewed', revision: old.revision + 1, updatedAt: stamp, updatedBy: auth.email });
+  var next = Object.assign({}, old, { id: Utilities.getUuid(), seriesId: seriesId, previousId: id, companyName: input.companyName, documentNumber: input.documentNumber, name: input.name, detail: input.detail === undefined ? old.detail : input.detail, branchId: branch.id, startDate: input.startDate, endDate: input.endDate, expiryMode: '', attachment: '', notify: input.notify, reminderDays: JSON.stringify(input.reminderDays), recipientIds: JSON.stringify(input.recipientIds), lifecycle: 'active', revision: 1, scheduleRevision: 1, createdAt: stamp, createdBy: auth.email, updatedAt: stamp, updatedBy: auth.email });
   Object.assign(next, documentReportFields_(Object.assign({}, old, input)), { closeNote: '' });
   if (attachment) {
     var meta = attachment.signature;
@@ -1005,8 +1043,8 @@ function getDocumentHistory(request) {
   return withDatabase_(function (auth, book) {
     var id = validDocumentId_(request && request.id);
     var target = lookupRowRawById_(book, 'Documents', id);
-    if (!target) fail_('NOT_FOUND', 'ไม่พบรายการ');
-    var series = rowsByColumnValues_(book, 'Documents', 'seriesId', new Set([target.seriesId]));
+    if (!target || target.id !== id) fail_('NOT_FOUND', 'ไม่พบรายการ');
+    var series = rowsByColumnValues_(book, 'Documents', 'seriesId', new Set([target.seriesId || target.id]));
     uniqueIds_(series);
     if (!series.some(function (row) { return row.id === id; })) series.push(target);
     resolveRowPayloadFields_(book, 'Documents', series);
@@ -1015,7 +1053,7 @@ function getDocumentHistory(request) {
     var records = series.map(function (row) {
       var branch = branchById.get(row.branchId);
       if (!branch) fail_('DATA_INVALID', 'ไม่พบสาขาของประวัติ');
-      return Object.assign({ id: row.id, seriesId: row.seriesId, previousId: row.previousId, companyName: optionalText_(row.companyName, 200), documentNumber: optionalText_(row.documentNumber, 150), name: text_(row.name), detail: text_(row.detail, true), branch: text_(branch.name), attachment: publicAttachment_(row), closeNote: optionalText_(row.closeNote, 500), lifecycle: row.lifecycle, revision: row.revision, notify: boolean_(row.notify), reminderDays: array_(row.reminderDays), recipientIds: array_(row.recipientIds), createdAt: rowImage_(row).createdAt }, documentReportFields_(row), documentDates_(row));
+      return Object.assign({ id: row.id, seriesId: row.seriesId || row.id, previousId: row.previousId, companyName: optionalText_(row.companyName, 200), documentNumber: optionalText_(row.documentNumber, 150), name: text_(row.name), detail: text_(row.detail, true), branch: text_(branch.name), attachment: publicAttachment_(row), closeNote: optionalText_(row.closeNote, 500), lifecycle: row.lifecycle, revision: row.revision, notify: boolean_(row.notify), reminderDays: array_(row.reminderDays), recipientIds: array_(row.recipientIds), createdAt: rowImage_(row).createdAt }, documentReportFields_(row), documentDates_(row));
     }).sort(function (a, b) { return b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id); });
     var ids = new Set(series.map(function (row) { return row.id; }));
     var audit = rowsByColumnValues_(book, 'AuditLog', 'documentId', ids).map(function (row) { return { action: row.action, at: row.at instanceof Date ? row.at.toISOString() : String(row.at), actor: row.actor }; }).sort(function (a, b) { return b.at.localeCompare(a.at); });
@@ -1233,7 +1271,7 @@ function mutateDocumentLocked_(auth, book, prepared, operation, uploadedAttachme
     }
     var id = before ? before.id : Utilities.getUuid();
     after = {
-      id: id, seriesId: before ? before.seriesId : id, previousId: before ? before.previousId : '',
+      id: id, seriesId: before ? (before.seriesId || before.id) : id, previousId: before ? before.previousId : '',
       name: input.name, detail: input.detail === undefined ? (before ? before.detail : '') : input.detail,
       branchId: branch.id, startDate: input.startDate, endDate: input.endDate,
       notify: input.notify, reminderDays: JSON.stringify(input.reminderDays), recipientIds: JSON.stringify(input.recipientIds),
@@ -1329,13 +1367,8 @@ function saveRecipientLocked_(auth, book, request) {
     if (repeated.action === 'recipient:kept-current') fail_('RECIPIENT_WRITE_DISCARDED', 'เจ้าของชีตเลือกเก็บข้อมูลผู้รับปัจจุบัน');
     var repeatedId = prior.recipient && prior.recipient.id;
     var repeatedRow = repeatedId ? lookupRowRawById_(book, 'Recipients', repeatedId) : null;
-    var repeatedRecipient = repeatedRow ? publicRecipientSetting_(repeatedRow) : {
-      id: repeatedId || '',
-      name: prior.recipient ? prior.recipient.name : '',
-      active: prior.recipient ? Boolean(prior.recipient.active) : false,
-      emailConfigured: prior.recipient ? Boolean(prior.recipient.emailConfigured) : false,
-      version: ''
-    };
+    if (!repeatedRow || repeatedRow.id !== repeatedId) fail_('RECIPIENT_CHANGED', 'ข้อมูลผู้รับเปลี่ยนหรือไม่มีอยู่แล้ว กรุณาโหลดข้อมูลล่าสุด');
+    var repeatedRecipient = publicRecipientSetting_(repeatedRow);
     return { delta: { operation: repeated.action === 'recipient:create' ? 'recipient-create' : 'recipient-update', recipient: repeatedRecipient } };
   }
   var pendingKey = 'PENDING_RECIPIENT_' + requestId;
@@ -2214,15 +2247,41 @@ function mailTestQueueEntryExpired_(entry, nowMs) {
   return !Number.isFinite(at) || nowMs - at > DOCDUE_EMAIL_TEST_QUEUE_TTL_MS_;
 }
 
-function pruneStaleMailTestQueue_(properties, audits, nowMs) {
+function failQueuedMailTestAudit_(book, audits, requestId, data, errorCode) {
+  var audit = audits.find(function (row) { return row.id === requestId && row.action === 'email-test-queued'; });
+  if (!audit) return false;
+  var prior = {};
+  try { prior = JSON.parse(audit.after) || {}; } catch (_) { prior = {}; }
+  var fallback = data || {};
+  var normalized = {
+    request: fallback.request !== undefined ? fallback.request : prior.request,
+    recipientId: fallback.recipientId !== undefined ? fallback.recipientId : prior.recipientId,
+    channel: fallback.channel || prior.channel || 'email'
+  };
+  var sheet = checkedTableSheet_(book, 'AuditLog');
+  var row = physicalRow_(sheet, audit.id, 'AuditLog');
+  if (!row) return false;
+  writeMailTestState_(sheet, row, audit, normalized, 'failed', errorCode);
+  return true;
+}
+
+function pruneStaleMailTestQueue_(properties, book, audits, nowMs) {
   var removed = [];
-  mailTestQueue_(properties).forEach(function (entry) {
+  var entries = mailTestQueue_(properties);
+  var queueIds = new Set();
+  entries.forEach(function (entry) { queueIds.add(entry.id); });
+  entries.forEach(function (entry) {
     var key = DOCDUE_EMAIL_TEST_QUEUE_PREFIX_ + entry.id;
     var queuedAudit = audits.some(function (row) { return row.id === entry.id && row.action === 'email-test-queued'; });
     if (!queuedAudit || mailTestQueueEntryExpired_(entry, nowMs)) {
       try { properties.deleteProperty(key); } catch (_) {}
+      if (queuedAudit) failQueuedMailTestAudit_(book, audits, entry.id, entry, 'MAIL_TEST_QUEUE_UNAVAILABLE');
       removed.push(entry.id);
     }
+  });
+  audits.forEach(function (row) {
+    if (row.action !== 'email-test-queued' || queueIds.has(row.id)) return;
+    failQueuedMailTestAudit_(book, audits, row.id, null, 'MAIL_TEST_QUEUE_UNAVAILABLE');
   });
   return removed;
 }
@@ -2247,21 +2306,26 @@ function sendEmailTest(request) {
         try { queuedEntry = JSON.parse(queuedEntryRaw); } catch (_) { queuedEntry = null; }
         if (!queuedEntry || mailTestQueueEntryExpired_(queuedEntry, Date.now()) || !emailTestTriggerReady_(auth.properties, auth)) {
           auth.properties.deleteProperty(DOCDUE_EMAIL_TEST_QUEUE_PREFIX_ + requestId);
+          failQueuedMailTestAudit_(book, audits, requestId, prior, 'MAIL_TEST_QUEUE_UNAVAILABLE');
           fail_('MAIL_TEST_QUEUE_UNAVAILABLE', mailErrorMessage_('MAIL_TEST_QUEUE_UNAVAILABLE'));
         }
         return { ok: true, data: { queued: true, requestId: requestId } };
       }
-      if (prior.state === 'queued') fail_('MAIL_TEST_QUEUE_UNAVAILABLE', mailErrorMessage_('MAIL_TEST_QUEUE_UNAVAILABLE'));
+      if (prior.state === 'queued') {
+        failQueuedMailTestAudit_(book, audits, requestId, prior, 'MAIL_TEST_QUEUE_UNAVAILABLE');
+        fail_('MAIL_TEST_QUEUE_UNAVAILABLE', mailErrorMessage_('MAIL_TEST_QUEUE_UNAVAILABLE'));
+      }
       if (prior.state === 'failed') fail_(prior.errorCode || 'MAIL_SEND_FAILED', mailErrorMessage_(prior.errorCode));
       failMailPending_(repeated.id);
     }
     if (request.statusOnly === true) fail_('NOT_FOUND', 'ไม่พบคำขอทดสอบอีเมล');
     var nowMs = Date.now();
-    pruneStaleMailTestQueue_(auth.properties, audits, nowMs);
+    pruneStaleMailTestQueue_(auth.properties, book, audits, nowMs);
     var queued = mailTestQueue_(auth.properties).find(function (entry) { return entry.recipientId === request.recipientId; });
     if (queued) {
       if (!emailTestTriggerReady_(auth.properties, auth)) {
         auth.properties.deleteProperty(DOCDUE_EMAIL_TEST_QUEUE_PREFIX_ + queued.id);
+        failQueuedMailTestAudit_(book, audits, queued.id, queued, 'MAIL_TEST_QUEUE_UNAVAILABLE');
         if (auth.email !== auth.owner) fail_('MAIL_TEST_QUEUE_UNAVAILABLE', mailErrorMessage_('MAIL_TEST_QUEUE_UNAVAILABLE'));
       } else {
         if (queued.actor === auth.email && queued.request === signature) return { ok: true, data: { queued: true, requestId: queued.id } };
@@ -2420,6 +2484,7 @@ function runEmailTestTrigger_(event) {
       uniqueIds_(audits);
       var editors = book.getEditors().map(function (user) { return (user.getEmail() || '').trim().toLowerCase(); });
       var sheet = book.getSheetByName('AuditLog');
+      var nowMs = Date.now();
       var entries = mailTestQueue_(properties).sort(function (a, b) { return a.at.localeCompare(b.at); }).slice(0, 5);
       entries.forEach(function (entry) {
         var key = DOCDUE_EMAIL_TEST_QUEUE_PREFIX_ + entry.id;
@@ -2428,7 +2493,14 @@ function runEmailTestTrigger_(event) {
           return row.id === entry.id && row.actor === entry.actor && rowAt === entry.at && row.action === 'email-test-queued';
         });
         var data = { request: entry.request, recipientId: entry.recipientId, channel: 'email' };
-        if (!audit || audit.after !== JSON.stringify(Object.assign({}, data, { state: 'queued', errorCode: '' }))) {
+        var expectedAfter = JSON.stringify(Object.assign({}, data, { state: 'queued', errorCode: '' }));
+        if (mailTestQueueEntryExpired_(entry, nowMs)) {
+          failQueuedMailTestAudit_(book, audits, entry.id, data, 'MAIL_TEST_QUEUE_UNAVAILABLE');
+          properties.deleteProperty(key);
+          return;
+        }
+        if (!audit || audit.after !== expectedAfter) {
+          failQueuedMailTestAudit_(book, audits, entry.id, data, 'MAIL_TEST_QUEUE_UNAVAILABLE');
           properties.deleteProperty(key);
           return;
         }
@@ -2993,14 +3065,14 @@ function documentConflicts_(audits) {
     keys.add(audit.documentId);
     documentConflictRows_(audit).forEach(function (row) {
       keys.add(row.id);
-      if (row.seriesId) keys.add(row.seriesId);
+      keys.add(row.seriesId || row.id);
     });
   });
   return keys;
 }
 
 function documentRecoveryBlocked_(row, conflicts) {
-  return conflicts.has(row.id) || conflicts.has(row.seriesId);
+  return conflicts.has(row.id) || conflicts.has(row.seriesId || row.id);
 }
 
 function assertDocumentRecoveryAvailable_(row, conflicts) {
@@ -3399,7 +3471,7 @@ function ensurePayloadPartsGroups_(book, keys) {
   if (last > 1) {
     if (wanted.size === 1 && typeof sheet.getRange(2, 1, last - 1, 1).createTextFinder === 'function') {
       var only = missing[0];
-      var finder = sheet.getRange(2, 1, last - 1, 1).createTextFinder(only).matchEntireCell(true);
+      var finder = sheet.getRange(2, 1, last - 1, 1).createTextFinder(only).matchEntireCell(true).matchCase(true);
       var seen = new Set();
       var hit;
       while ((hit = finder.findNext())) {
@@ -3480,12 +3552,20 @@ function locateRowIndex_(book, sheet, table, id) {
   if (last < 2) return null;
   var range = sheet.getRange(2, 1, last - 1, 1);
   if (typeof range.createTextFinder === 'function') {
-    var finder = range.createTextFinder(id).matchEntireCell(true);
-    var first = finder.findNext();
-    if (!first) return null;
-    var second = finder.findNext();
-    if (second) fail_('DATA_INVALID', 'พบรหัสข้อมูลซ้ำ');
-    return first.getRow();
+    var finder = range.createTextFinder(id).matchEntireCell(true).matchCase(true);
+    var found = null;
+    var seen = new Set();
+    var hit;
+    while ((hit = finder.findNext())) {
+      var hitRow = hit.getRow();
+      if (seen.has(hitRow)) break;
+      seen.add(hitRow);
+      var matchedId = typeof hit.getValue === 'function' ? hit.getValue() : (sheet.getRange(hitRow, 1, 1, 1).getValues()[0] || [])[0];
+      if (matchedId !== id) continue;
+      if (found !== null) fail_('DATA_INVALID', 'พบรหัสข้อมูลซ้ำ');
+      found = hitRow;
+    }
+    return found;
   }
   var ids = range.getValues();
   var matches = [];
@@ -3519,7 +3599,9 @@ function lookupRowRawById_(book, table, id) {
   }
   var sheet = targetedTableSheet_(book, table);
   var index = locateRowIndex_(book, sheet, table, id);
-  return index ? readSingleRowRaw_(book, table, index) : null;
+  if (!index) return null;
+  var located = readSingleRowRaw_(book, table, index);
+  return located && located.id === id ? located : null;
 }
 
 function rowsByColumnValues_(book, table, columnName, valueSet) {
@@ -3548,7 +3630,7 @@ function rowsByColumnValues_(book, table, columnName, valueSet) {
   var rowNumbers = [];
   var only = valueSet.size === 1 ? valueSet.values().next().value : undefined;
   if (valueSet.size === 1 && only !== undefined && only !== null && typeof range.createTextFinder === 'function') {
-    var finder = range.createTextFinder(String(only)).matchEntireCell(true);
+    var finder = range.createTextFinder(String(only)).matchEntireCell(true).matchCase(true);
     var seen = new Set();
     var hit;
     while ((hit = finder.findNext())) {
@@ -3567,7 +3649,7 @@ function rowsByColumnValues_(book, table, columnName, valueSet) {
   var rows = [];
   rowNumbers.forEach(function (rowNumber) {
     var raw = readSingleRowRaw_(book, table, rowNumber);
-    if (raw) rows.push(raw);
+    if (raw && valueSet.has(raw[columnName])) rows.push(raw);
   });
   return rows;
 }
@@ -3576,11 +3658,9 @@ function readDocumentAttachmentForId_(book, id) {
   var sheet = targetedTableSheet_(book, 'Documents');
   var index = locateRowIndex_(book, sheet, 'Documents', id);
   if (!index) return null;
-  var columnIndex = DOCDUE_SCHEMA_.Documents.indexOf('attachment');
-  var values = sheet.getRange(index, columnIndex + 1, 1, 1).getValues()[0] || [];
-  var raw = values[0];
-  if (!raw) return null;
-  return storedAttachment_({ attachment: raw });
+  var row = readSingleRowRaw_(book, 'Documents', index);
+  if (!row || row.id !== id) return null;
+  return storedAttachment_(row);
 }
 
 function text_(value, allowBlank) {
@@ -3870,7 +3950,7 @@ function compactSheetRows_(book, sheet, table, keepRows) {
   }
   SpreadsheetApp.flush();
   invalidateCache_(book, table, table === DOCDUE_PARTS_SHEET_);
-  updateSheetStats_(table, { lastRow: Math.max(1, encoded.length + 1) });
+  updateSheetStats_(table, { lastRow: Math.max(1, keepRows.length + 1) });
   invalidateStorageHealthForTable_(book, table);
 }
 
@@ -4057,9 +4137,14 @@ function pruneOrphanPayloadParts_(book, loadedRaw, referenced) {
 }
 
 function saveArchiveResult_(properties, summary, markCheckedToday) {
+  var runDay = typeof summary.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(summary.day) ? summary.day : '';
+  if (!runDay && typeof summary.at === 'string' && summary.at) {
+    var parsedAt = new Date(summary.at);
+    if (!Number.isNaN(parsedAt.getTime())) runDay = Utilities.formatDate(parsedAt, DOCDUE_TIMEZONE_, 'yyyy-MM-dd');
+  }
   properties.setProperty(DOCDUE_ARCHIVE_LAST_RESULT_, JSON.stringify({
     at: summary.at,
-    day: summary.day,
+    day: runDay,
     archivedTotal: summary.archivedTotal,
     prunedParts: summary.prunedParts || 0,
     byTable: summary.byTable,
@@ -4068,7 +4153,7 @@ function saveArchiveResult_(properties, summary, markCheckedToday) {
     status: summary.status,
     errorCode: summary.errorCode || ''
   }));
-  if (markCheckedToday) properties.setProperty(DOCDUE_ARCHIVE_LAST_CHECK_, summary.day);
+  if (markCheckedToday && runDay) properties.setProperty(DOCDUE_ARCHIVE_LAST_CHECK_, runDay);
 }
 
 function archiveBudgetExhausted_(deadline) {
@@ -4169,20 +4254,35 @@ function runArchivePass_(auth, book, now, today, options) {
 function maybeRunAutoArchive_(properties, event, today, deadline) {
   if (properties.getProperty(DOCDUE_ARCHIVE_LAST_CHECK_) === today) return null;
   if (deadline && Date.now() + DOCDUE_ARCHIVE_MIN_BUDGET_MS_ >= deadline) return null;
-  var prev = archiveSummaryFromProperties_(properties);
+  var startedAt = Date.now();
   try {
     var auth = notificationOwner_(event);
     return withDatabaseLock_(auth, function (lockedAuth, book) {
-      verifyNotificationTrigger_(lockedAuth.properties, event);
-      return runArchivePass_(lockedAuth, book, new Date(), today, { deadline: deadline });
+      try {
+        verifyNotificationTrigger_(lockedAuth.properties, event);
+        if (lockedAuth.properties.getProperty(DOCDUE_ARCHIVE_LAST_CHECK_) === today) return null;
+        return runArchivePass_(lockedAuth, book, new Date(), today, { deadline: deadline });
+      } catch (error) {
+        var code = error && error.safeCode ? error.safeCode : 'ARCHIVE_FAILED';
+        var prev = archiveSummaryFromProperties_(lockedAuth.properties);
+        var stamp = new Date().toISOString();
+        if (code === 'BUSY') {
+          saveArchiveResult_(lockedAuth.properties, { at: stamp, day: today, archivedTotal: 0, prunedParts: 0, byTable: {}, archiveBookName: prev.lastArchiveName, remaining: prev.remaining, status: 'deferred', errorCode: 'BUSY' }, false);
+          return null;
+        }
+        var permanentError = ['ARCHIVE_CONFIG_INVALID', 'ARCHIVE_SCHEMA_INVALID'].indexOf(code) !== -1;
+        saveArchiveResult_(lockedAuth.properties, { at: stamp, day: today, archivedTotal: 0, prunedParts: 0, byTable: {}, archiveBookName: prev.lastArchiveName, remaining: prev.remaining, status: 'error', errorCode: code }, permanentError);
+        return null;
+      }
     }, 250, { allowOverLimit: true });
   } catch (error) {
     var code = error && error.safeCode ? error.safeCode : 'ARCHIVE_FAILED';
+    if (code === 'BUSY') return null;
+    var current = null;
+    try { current = JSON.parse(properties.getProperty(DOCDUE_ARCHIVE_LAST_RESULT_) || 'null'); } catch (_) { current = null; }
+    if (current && typeof current.at === 'string' && Number.isFinite(Date.parse(current.at)) && Date.parse(current.at) > startedAt) return null;
+    var prev = archiveSummaryFromProperties_(properties);
     var stamp = new Date().toISOString();
-    if (code === 'BUSY') {
-      saveArchiveResult_(properties, { at: stamp, day: today, archivedTotal: 0, prunedParts: 0, byTable: {}, archiveBookName: prev.lastArchiveName, remaining: prev.remaining, status: 'deferred', errorCode: 'BUSY' }, false);
-      return null;
-    }
     var permanentError = ['ARCHIVE_CONFIG_INVALID', 'ARCHIVE_SCHEMA_INVALID'].indexOf(code) !== -1;
     saveArchiveResult_(properties, { at: stamp, day: today, archivedTotal: 0, prunedParts: 0, byTable: {}, archiveBookName: prev.lastArchiveName, remaining: prev.remaining, status: 'error', errorCode: code }, permanentError);
     return null;

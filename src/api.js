@@ -146,7 +146,8 @@ function isValidDeltaData(data, operations) {
     return data.record === null && data.records.length === 0 && typeof data.removedId === 'string' && data.removedId.length > 0;
   }
   if (data.operation === 'renew') {
-    return typeof data.previousId === 'string' && data.previousId.length > 0 && isValidDeltaRecord(data.record);
+    return typeof data.previousId === 'string' && data.previousId.length > 0 &&
+      ((data.record === null && data.records.length === 0) || isValidDeltaRecord(data.record));
   }
   if (data.operation === 'create' || data.operation === 'update') {
     return data.record === null || isValidDeltaRecord(data.record);
@@ -161,7 +162,7 @@ function readWriteResponse(response, allowedOperations) {
     const capacityError = code === 'DATA_LIMIT' && (table === 'Documents' || table === 'AuditLog' || table === 'Recipients');
     const error = new Error(capacityError ? `ชีต ${table} เต็ม กรุณาติดต่อผู้ดูแล` : WRITE_ERRORS[code] || WRITE_ERRORS.WRITE_FAILED);
     error.code = code;
-    const definitelyUncommitted = new Set(['CONFLICT', 'NOT_FOUND', 'VALIDATION_FAILED', 'DUPLICATE_DOCUMENT_NUMBER', 'DUPLICATE_RECIPIENT_EMAIL', 'DOCUMENT_RECOVERY_CONFLICT', 'RECIPIENT_RECOVERY_CONFLICT', 'RECIPIENT_WRITE_DISCARDED', 'REQUEST_REUSED', 'BUSY', 'ACCESS_DENIED', 'CONFIG_REQUIRED', 'DEPLOYMENT_INVALID', 'SCHEMA_INVALID', 'TIMEZONE_INVALID', 'DATA_LIMIT', 'ATTACHMENT_INVALID', 'ATTACHMENT_CONFIG_REQUIRED']);
+    const definitelyUncommitted = new Set(['CONFLICT', 'NOT_FOUND', 'VALIDATION_FAILED', 'DUPLICATE_DOCUMENT_NUMBER', 'DUPLICATE_RECIPIENT_EMAIL', 'DOCUMENT_RECOVERY_CONFLICT', 'RECIPIENT_RECOVERY_CONFLICT', 'RECIPIENT_WRITE_DISCARDED', 'RECIPIENT_CHANGED', 'REQUEST_REUSED', 'BUSY', 'ACCESS_DENIED', 'CONFIG_REQUIRED', 'DEPLOYMENT_INVALID', 'SCHEMA_INVALID', 'TIMEZONE_INVALID', 'DATA_LIMIT', 'ATTACHMENT_INVALID', 'ATTACHMENT_CONFIG_REQUIRED']);
     if (!definitelyUncommitted.has(code) || (capacityError && response.error.pending === true)) error.uncertain = true;
     throw error;
   }
@@ -387,7 +388,7 @@ export async function getSystemHealth({ mode, run = globalThis.google?.script?.r
       storageHealth: {
         available: true, limit: 10000, warnPercent: 75, alertPercent: 90, maxPercent: 0, maxTable: 'Documents',
         tables: { Documents: { used: 0, limit: 10000, percent: 0 }, AuditLog: { used: 0, limit: 10000, percent: 0 }, NotificationJobs: { used: 0, limit: 10000, percent: 0 } },
-        autoArchive: { enabled: true, retentionDays: 365, pressurePercent: 75, pressureRetentionDays: 90, lastCheckedDay: '', lastRunAt: '', lastArchivedTotal: 0, lastPrunedParts: 0, lastArchiveName: '', lastStatus: 'idle', lastErrorCode: '', remaining: 0 },
+        autoArchive: { enabled: true, retentionDays: 365, pressurePercent: 75, pressureRetentionDays: 90, lastCheckedDay: '', lastRunDay: '', lastRunAt: '', lastArchivedTotal: 0, lastPrunedParts: 0, lastArchiveName: '', lastStatus: 'idle', lastErrorCode: '', remaining: 0 },
       },
     };
   }
